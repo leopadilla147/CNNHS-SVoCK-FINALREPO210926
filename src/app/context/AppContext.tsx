@@ -372,6 +372,8 @@ export interface PartySummary {
   id: string;
   name: string;
   electionPeriodId: string;
+  /** 141: the founding President's chosen ballot color (6-digit hex), if any. */
+  color?: string;
 }
 
 interface AppContextType {

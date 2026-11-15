@@ -615,7 +615,9 @@ export async function fetchSupabaseState() {
     // read the live period's parties, so this needs no extra grant.  The
     // candidates embed above already reaches the same table, so if this read
     // ever fails the Apply page still falls back to candidate-derived names.
-    safeSelect("parties", "id, name, election_period_id", "created_at"),
+    // 141: color rides along so a founder's chosen ballot color reaches the
+    // pages that read parties directly.
+    safeSelect("parties", "id, name, election_period_id, color", "created_at"),
     safeSelect("complaints", "*, students(first_name,last_name)", "submitted_at"),
     safeSelect("report_templates", "*", "enclosure"),
     safeSelect("audit_logs", "*", "timestamp", 150),
@@ -1102,6 +1104,8 @@ function mapParty(row: any): PartySummary {
     id: row.id,
     name: row.name,
     electionPeriodId: row.election_period_id,
+    // 141: the founding President's chosen ballot color, when set.
+    color: row.color || undefined,
   };
 }
 
@@ -1957,6 +1961,8 @@ export interface PublicCurrentCandidate {
   position: string;
   gradeLevel: string;
   partyAffiliation?: string;
+  /** 141: the party's President-chosen ballot color (6-digit hex), if any. */
+  partyColor?: string;
   picture?: string;
 }
 
@@ -2034,7 +2040,9 @@ export async function getCurrentPublicElection(): Promise<PublicCurrentElection 
   if (stage !== "application") {
     const { data, error: candidateError } = await client
       .from("candidates")
-      .select("id, given_name, middle_name, surname, extension_name, grade_level, position, party_id, picture_url, parties(name)")
+      // 141: parties(color) rides along so the ballot can wear the color the
+      // party's President chose instead of the automatic palette entry.
+      .select("id, given_name, middle_name, surname, extension_name, grade_level, position, party_id, picture_url, parties(name, color)")
       .eq("election_period_id", election.id)
       .eq("status", "approved")
       .order("surname", { ascending: true })
@@ -2060,6 +2068,7 @@ export async function getCurrentPublicElection(): Promise<PublicCurrentElection 
       position: row.position,
       gradeLevel: row.grade_level,
       partyAffiliation: row.parties?.name || undefined,
+      partyColor: row.parties?.color || undefined,
       picture: row.picture_url || undefined,
     })),
   };

@@ -1,7 +1,11 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import CurrentElectionPage, { groupCandidatesByParty } from "./CurrentElectionPage";
+import CurrentElectionPage, {
+  buildPartyColorTheme,
+  getPartyTheme,
+  groupCandidatesByParty,
+} from "./CurrentElectionPage";
 import type { PublicCurrentCandidate, PublicCurrentElection } from "../lib/supabaseData";
 
 const { mockGetCurrentPublicElection } = vi.hoisted(() => ({
@@ -75,9 +79,11 @@ describe("CurrentElectionPage", () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Alpha" })).toBeTruthy();
-      expect(screen.getByRole("heading", { name: "Beta" })).toBeTruthy();
-      expect(screen.getByRole("heading", { name: "Independent" })).toBeTruthy();
+      // Each party name renders twice — the tab (h2) and the slate banner
+      // (h3) — so assert presence rather than uniqueness.
+      expect(screen.getAllByRole("heading", { name: "Alpha" }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole("heading", { name: "Beta" }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole("heading", { name: "Independent" }).length).toBeGreaterThan(0);
     });
 
     expect(screen.getByText("Candidate One")).toBeTruthy();
@@ -171,5 +177,100 @@ describe("groupCandidatesByParty", () => {
 
     expect(groups.map((group) => group.name)).toEqual(["Alpha", "Independent"]);
     expect(groups[0].candidates.map((entry) => entry.position)).toEqual(["President", "Secretary"]);
+  });
+
+  it("carries the party's chosen ballot color into the group (141)", () => {
+    const groups = groupCandidatesByParty([
+      candidate({ id: "c1", partyColor: "#1D4ED8" }),
+      candidate({ id: "c2", name: "Candidate Two", partyColor: "#1D4ED8" }),
+    ]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].color).toBe("#1D4ED8");
+  });
+
+  it("leaves the group color undefined for a party without a chosen one", () => {
+    const groups = groupCandidatesByParty([candidate()]);
+
+    expect(groups[0].color).toBeUndefined();
+  });
+});
+
+describe("party ballot colors (141)", () => {
+  it("derives the full theme from the President's chosen color", () => {
+    const theme = buildPartyColorTheme("#1D4ED8");
+
+    expect(theme).not.toBeNull();
+    expect(theme!.primary).toBe("#1D4ED8");
+    // The hover shade darkens toward black, the card washes toward white.
+    expect(theme!.primaryHover).toMatch(/^#[0-9a-f]{6}$/);
+    expect(parseInt(theme!.primaryHover.slice(1, 3), 16)).toBeLessThan(0x1d);
+    expect(theme!.gradient).toContain("linear-gradient(135deg");
+    expect(theme!.cardBg).toContain("linear-gradient(180deg, #FFFFFF");
+    // The rgba washes carry the chosen color's channels at the palette alphas.
+    expect(theme!.badgeBg).toBe("rgba(29, 78, 216, 0.08)");
+    expect(theme!.badgeBorder).toBe("rgba(29, 78, 216, 0.2)");
+    expect(theme!.shadowColor).toBe("rgba(29, 78, 216, 0.22)");
+  });
+
+  it("accepts lowercase hex and normalizes the primary", () => {
+    const theme = buildPartyColorTheme("#1d4ed8");
+
+    expect(theme!.primary).toBe("#1D4ED8");
+  });
+
+  it.each(["red", "#12345", "#1234567", "1D4ED8", ""])(
+    "refuses the malformed color %j",
+    (malformed) => {
+      expect(buildPartyColorTheme(malformed)).toBeNull();
+    },
+  );
+
+  it("lets a chosen color override the automatic palette entry", () => {
+    // Index 0 of the fixed palette is the school maroon — a party that chose
+    // blue must not inherit it.
+    expect(getPartyTheme("Alpha", 0).primary).toBe("#5C0102");
+    expect(getPartyTheme("Alpha", 0, "#1D4ED8").primary).toBe("#1D4ED8");
+  });
+
+  it("falls back to the palette for a malformed stored color", () => {
+    // The DB check constraint should make this unreachable; the fallback is
+    // the safety net if a hand-edited row slips past it.
+    expect(getPartyTheme("Alpha", 1, "not-a-color").primary).toBe("#1D4ED8"); // palette index 1
+  });
+
+  it("keeps the Independent slate gray regardless of any color", () => {
+    expect(getPartyTheme("Independent", 0, "#1D4ED8").primary).toBe("#475569");
+  });
+
+  it("wears the President's chosen color on the party slate", async () => {
+    mockGetCurrentPublicElection.mockResolvedValue(
+      election({ candidates: [candidate({ partyColor: "#1D4ED8" })] }),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("Candidate One")).toBeTruthy();
+    });
+
+    // The "Party Slate" label renders theme.primary as its inline color;
+    // jsdom reports it in rgb form.
+    const slateLabel = screen.getAllByText("Party Slate")[0];
+    expect(slateLabel.style.color).toBe("rgb(29, 78, 216)");
+  });
+
+  it("keeps the automatic palette color on a party without a chosen one", async () => {
+    mockGetCurrentPublicElection.mockResolvedValue(election({ candidates: [candidate()] }));
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("Candidate One")).toBeTruthy();
+    });
+
+    // Palette index 0 is the school maroon #5C0102.
+    const slateLabel = screen.getAllByText("Party Slate")[0];
+    expect(slateLabel.style.color).toBe("rgb(92, 1, 2)");
   });
 });

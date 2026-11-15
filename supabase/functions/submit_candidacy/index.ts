@@ -34,6 +34,7 @@ interface CandidatePayload {
   gradeLevel: string;
   position: string;
   partyAffiliation?: string;
+  partyColor?: string;
   gender: string;
   dateOfBirth: string;
   age: number;
@@ -73,6 +74,12 @@ function validate(p: CandidatePayload): string[] {
   if (!p.homeAddress?.trim()) errors.push("Home address is required.");
   if (p.age == null || p.age < 10 || p.age > 99) errors.push("Valid age is required.");
   if (!["ongoingSubmission", "pending"].includes(p.status)) errors.push("Invalid status.");
+  // 141: the party color, when supplied, must be a 6-digit hex like #1D4ED8.
+  // The parties_color_hex_format constraint backstops this; validating here
+  // returns a readable error.  Only the new-party INSERT below ever writes it.
+  if (p.partyColor && !/^#[0-9A-Fa-f]{6}$/.test(p.partyColor)) {
+    errors.push("Party color must be a 6-digit hex color like #1D4ED8.");
+  }
   return errors;
 }
 
@@ -131,7 +138,13 @@ serve(async (req) => {
     }
 
     if (action === "update" && candidateId) {
-      const { data: existing } = await admin.from("candidates").select("id, picture_url, eaf_front_url, eaf_back_url").eq("id", candidateId).single();
+      const { data: existing } = await admin
+        .from("candidates")
+        // 141: position and party_id back the party-color retint below — the
+        // same gate the RPC's update branch applies on a revision.
+        .select("id, picture_url, eaf_front_url, eaf_back_url, position, party_id")
+        .eq("id", candidateId)
+        .single();
       if (!existing) throw new Error("Candidate not found.");
 
       let pictureUrl = existing.picture_url;
@@ -158,6 +171,28 @@ serve(async (req) => {
 
       const { error: updateError } = await admin.from("candidates").update(updateData).eq("id", candidateId);
       if (updateError) throw new Error(updateError.message);
+
+      // 141: the party's President may retint (or clear) its ballot color
+      // during a revision.  Key-presence rather than a value test is what
+      // lets the client clear the color: partyColor absent (a member's
+      // profile revision) never touches the party, while an explicit null
+      // from a President restores the automatic palette color.
+      if (
+        candidate &&
+        "partyColor" in candidate &&
+        existing.party_id &&
+        existing.position === "President"
+      ) {
+        const partyColor = (candidate.partyColor || "").trim();
+        if (partyColor && !/^#[0-9A-Fa-f]{6}$/.test(partyColor)) {
+          throw new Error("Party color must be a 6-digit hex color like #1D4ED8.");
+        }
+        const { error: colorError } = await admin
+          .from("parties")
+          .update({ color: partyColor || null })
+          .eq("id", existing.party_id);
+        if (colorError) throw new Error(colorError.message);
+      }
 
       await admin.from("audit_logs").insert({
         actor_id: user.id,
@@ -230,7 +265,14 @@ serve(async (req) => {
         }
         const { data: party, error: partyError } = await admin
           .from("parties")
-          .insert({ name: candidate.partyAffiliation, election_period_id: electionPeriodId })
+          .insert({
+            name: candidate.partyAffiliation,
+            election_period_id: electionPeriodId,
+            // 141: the founding President's chosen ballot color.  A joiner
+            // naming an existing party never reaches this insert, so only
+            // a President can set it.
+            color: candidate.partyColor || null,
+          })
           .select("id")
           .single();
         if (partyError) {

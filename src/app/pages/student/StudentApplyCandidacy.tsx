@@ -67,6 +67,26 @@ const STEP_INSTRUCTIONS = [
 const PSGC_API = "https://psgc.gitlab.io/api";
 const REGION_V_CODE = "050000000";
 
+/**
+ * 141: preset ballot colors the founding President picks from.  All sit in
+ * the Tailwind 600-700 range — dark enough for white text and for the
+ * ballot's derived tints to stay readable (maroon leads as the school
+ * color).  Leaving the swatch empty keeps the ballot's automatic palette
+ * color for the party.
+ */
+const PARTY_COLOR_SWATCHES: { hex: string; label: string }[] = [
+  { hex: "#5C0102", label: "Maroon" },
+  { hex: "#B91C1C", label: "Red" },
+  { hex: "#EA580C", label: "Orange" },
+  { hex: "#D97706", label: "Amber" },
+  { hex: "#4D7C0F", label: "Olive" },
+  { hex: "#047857", label: "Green" },
+  { hex: "#0E7490", label: "Cyan" },
+  { hex: "#1D4ED8", label: "Blue" },
+  { hex: "#6D28D9", label: "Violet" },
+  { hex: "#DB2777", label: "Pink" },
+];
+
 interface Province { code: string; name: string; regionCode: string; }
 interface City { code: string; name: string; provinceCode: string; }
 interface Barangay { code: string; name: string; municipalityCode?: string; cityCode?: string; }
@@ -470,6 +490,12 @@ export default function StudentApplyCandidacy() {
   // party (existing or new) by picking it, never the other way around.
   const [partyMode, setPartyMode] = useState<"existing" | "new" | "independent">("independent");
   const [editingExisting, setEditingExisting] = useState(false);
+  // 141: the party's stored ballot color at the moment the revise wizard
+  // opened.  The revision payload only sends partyColor when the swatch has
+  // moved away from this value, so a founder editing their profile can never
+  // wipe the choice by omission — and a parties read that soft-failed (and
+  // therefore resolved to "") stays harmless for the same reason.
+  const [originalPartyColor, setOriginalPartyColor] = useState("");
 
   const [provinces, setProvinces] = useState<Province[]>([]);
   const [cities, setCities] = useState<City[]>([]);
@@ -488,6 +514,8 @@ export default function StudentApplyCandidacy() {
     // student can actually join rather than the first name alphabetically.
     partyAffiliation: "",
     newPartyName: "",
+    // 141: the founding President's ballot color choice — empty = automatic.
+    newPartyColor: "",
     gender: currentStudent?.gender || "",
     dateOfBirth: currentStudent?.birthdate || "",
     age: "",
@@ -997,11 +1025,24 @@ export default function StudentApplyCandidacy() {
         // revised profile fields (address with its PSGC codes, names, contact,
         // guardian, leadership profile) instead of only the picture.  Position
         // and party stay as originally filed; the DB derives those at creation.
+        //
+        // 141: partyColor rides in new-party mode.  On a creation it lands in
+        // the parties INSERT; on a revision it is sent ONLY when the swatch
+        // moved away from the party's stored color, so a founder revising
+        // their profile never retints (or wipes) the choice by omission.
+        // JSON.stringify drops undefined keys entirely — the RPC's key-
+        // presence test then leaves the party untouched — while an explicit
+        // null (the Automatic swatch) clears the color back to the ballot's
+        // palette.
+        const partyColorChanged =
+          partyMode === "new" &&
+          (!editingExisting || form.newPartyColor !== originalPartyColor);
         const candidacyPayload = {
           ...newCandidate,
           provinceCode: form.provinceCode,
           cityCode: form.cityCode,
           barangayCode: form.barangayCode,
+          partyColor: partyColorChanged ? (form.newPartyColor || null) : undefined,
           positionApprovalStatus: undefined,
         } as any;
 
@@ -1064,6 +1105,12 @@ export default function StudentApplyCandidacy() {
     const isNewParty = isPartyFounder(candidate);
     const isIndependent = !candidate.partyAffiliation;
     setPartyMode(isNewParty ? "new" : isIndependent ? "independent" : "existing");
+    // 141: restore the founder's saved ballot color from the parties read so
+    // the swatch shows the party's current choice during a revision.
+    const savedPartyColor = isNewParty
+      ? parties.find((p) => p.name === (candidate.partyAffiliation || ""))?.color || ""
+      : "";
+    setOriginalPartyColor(savedPartyColor);
     // 111: the PSGC codes ride on the row, so the dropdowns restore the saved
     // selection.  The names still fall back to the composed address text for
     // rows filed before 111 (codes empty) — display-only; step 1 keeps its
@@ -1090,6 +1137,7 @@ export default function StudentApplyCandidacy() {
       position: candidate.position,
       partyAffiliation: isNewParty ? "" : candidate.partyAffiliation || "",
       newPartyName: isNewParty ? candidate.partyAffiliation || "" : "",
+      newPartyColor: savedPartyColor,
       gender: candidate.gender,
       dateOfBirth: candidate.dateOfBirth,
       age: String(candidate.age),
@@ -2495,6 +2543,49 @@ export default function StudentApplyCandidacy() {
                             ? "Locked to the party you created — the party name can be kept as is, but no longer changed during a revision."
                             : "Only Grade 11-12 (SHS) students can create a party — its creator is automatically assigned President."}
                         </p>
+
+                        {/* 141: the founder picks the color the slate wears on the
+                            public ballot.  Deliberately NOT disabled by
+                            lockPartyPosition — party name and position freeze on a
+                            revision, but this is the one party field its President
+                            may still retint (141's update branch gates the write). */}
+                        <label className="block text-sm text-gray-700 mt-4 mb-1.5">Party Color</label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {PARTY_COLOR_SWATCHES.map((swatch) => {
+                            const selected = form.newPartyColor === swatch.hex;
+                            return (
+                              <button
+                                key={swatch.hex}
+                                type="button"
+                                title={swatch.label}
+                                aria-pressed={selected}
+                                aria-label={`${swatch.label} party color`}
+                                onClick={() => update("newPartyColor", swatch.hex)}
+                                className={`w-7 h-7 rounded-full border-2 transition-all duration-150 ${
+                                  selected
+                                    ? "border-gray-900 scale-110 shadow-md"
+                                    : "border-white shadow-sm hover:scale-110 hover:shadow-md"
+                                }`}
+                                style={{ backgroundColor: swatch.hex }}
+                              />
+                            );
+                          })}
+                          <button
+                            type="button"
+                            aria-pressed={!form.newPartyColor}
+                            onClick={() => update("newPartyColor", "")}
+                            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                              !form.newPartyColor
+                                ? "bg-gray-900 text-white border-gray-900"
+                                : "bg-white text-gray-600 border-gray-300 hover:border-gray-500"
+                            }`}
+                          >
+                            Automatic
+                          </button>
+                        </div>
+                        <p className="text-xs text-gray-400 mt-1">
+                          Optional — the color your party wears on the public ballot. Leave on Automatic and the ballot assigns one for you.
+                        </p>
                       </div>
                     )}
 
@@ -2750,7 +2841,20 @@ export default function StudentApplyCandidacy() {
                       <div className="sm:col-span-2 break-words whitespace-normal"><span className="text-gray-500">Address:</span> <span className="font-medium">{fullHomeAddress}</span></div>
                       <div><span className="text-gray-500">Parent/Guardian:</span> <span className="font-medium">{[form.parentGuardianFirstName, form.parentGuardianMiddleInitial ? form.parentGuardianMiddleInitial + "." : "", form.parentGuardianLastName].filter(Boolean).join(" ")}</span></div>
                       <div><span className="text-gray-500">Parent Contact:</span> <span className="font-medium">{form.parentGuardianContact}</span></div>
-                      <div><span className="text-gray-500">Party:</span> <span className="font-medium">{partyMode === "independent" ? "Independent" : partyMode === "new" ? form.newPartyName : form.partyAffiliation}</span></div>
+                      <div>
+                        <span className="text-gray-500">Party:</span>{" "}
+                        <span className="font-medium inline-flex items-center gap-1.5">
+                          {/* 141: a founded party shows its chosen ballot color. */}
+                          {partyMode === "new" && form.newPartyColor && (
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-full border border-gray-300"
+                              style={{ backgroundColor: form.newPartyColor }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          {partyMode === "independent" ? "Independent" : partyMode === "new" ? form.newPartyName : form.partyAffiliation}
+                        </span>
+                      </div>
                       <div><span className="text-gray-500">Position:</span> <span className="font-medium">{partyMode === "new" ? "President" : form.position}</span></div>
                     </div>
                   </div>

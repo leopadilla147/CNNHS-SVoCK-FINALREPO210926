@@ -66,6 +66,12 @@ const STAGE_BADGES: Record<
 
 export interface CandidatePartyGroup {
   name: string;
+  /**
+   * 141: the ballot color the party's President chose (6-digit hex), taken
+   * from the first candidate that carries one.  Undefined keeps the
+   * automatic palette color.
+   */
+  color?: string;
   candidates: PublicCurrentCandidate[];
 }
 
@@ -79,8 +85,13 @@ export function groupCandidatesByParty(candidates: PublicCurrentCandidate[]): Ca
 
     if (group) {
       group.candidates.push(candidate);
+      // One parties row per name, so every candidate carries the same color;
+      // the first defined one wins in case of any transient disagreement.
+      if (!group.color && candidate.partyColor) {
+        group.color = candidate.partyColor;
+      }
     } else {
-      groups.set(key, { name, candidates: [candidate] });
+      groups.set(key, { name, color: candidate.partyColor, candidates: [candidate] });
     }
   });
 
@@ -187,9 +198,84 @@ const INDEPENDENT_THEME: PartyTheme = {
   shadowColor: "rgba(71, 85, 105, 0.22)",
 };
 
-function getPartyTheme(partyName: string, partyIndex: number): PartyTheme {
+/**
+ * 141 — parties.color: a party's President may pick the color their slate
+ * wears on the ballot.  These helpers derive the full PartyTheme from one
+ * 6-digit hex, giving an arbitrary (validated) choice the same depth
+ * treatment the fixed palette entries get — darkened partner shade for
+ * hover/gradient start, pale tint for the card backdrop, and rgba washes
+ * for the badge/border/shadow.  Malformed hex yields null and the caller
+ * falls back to the automatic palette, exactly like an uncolored party.
+ */
+function hexToRgb(hex: string): [number, number, number] | null {
+  const match = /^#([0-9A-Fa-f]{6})$/.exec(hex.trim());
+  if (!match) return null;
+  const value = parseInt(match[1], 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
+function channelToHex(channel: number): string {
+  return channel.toString(16).padStart(2, "0");
+}
+
+/** Mixes the color toward black (ratio 0..1) — the darker partner shade. */
+function shadeHex(hex: string, ratio: number): string | null {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+  return `#${rgb.map((c) => channelToHex(Math.round(c * (1 - ratio)))).join("")}`;
+}
+
+/** Mixes the color toward white (ratio 0..1) — the pale card backdrop. */
+function tintHex(hex: string, ratio: number): string | null {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+  return `#${rgb.map((c) => channelToHex(Math.round(c + (255 - c) * ratio))).join("")}`;
+}
+
+function rgbaFromHex(hex: string, alpha: number): string | null {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+export function buildPartyColorTheme(partyColor: string): PartyTheme | null {
+  const primary = partyColor.trim().toUpperCase();
+  const hover = shadeHex(primary, 0.18);
+  const gradientStart = shadeHex(primary, 0.12);
+  const gradientEnd = tintHex(primary, 0.08);
+  const cardTint = tintHex(primary, 0.955);
+  const badgeText = shadeHex(primary, 0.08);
+  const badgeBg = rgbaFromHex(primary, 0.08);
+  const badgeBorder = rgbaFromHex(primary, 0.2);
+  const shadowColor = rgbaFromHex(primary, 0.22);
+  if (
+    !hover || !gradientStart || !gradientEnd || !cardTint ||
+    !badgeText || !badgeBg || !badgeBorder || !shadowColor
+  ) {
+    return null;
+  }
+  return {
+    primary,
+    primaryHover: hover,
+    gradient: `linear-gradient(135deg, ${gradientStart} 0%, ${gradientEnd} 100%)`,
+    cardBg: `linear-gradient(180deg, #FFFFFF 0%, ${cardTint} 100%)`,
+    badgeBg,
+    badgeText,
+    badgeBorder,
+    shadowColor,
+  };
+}
+
+export function getPartyTheme(partyName: string, partyIndex: number, partyColor?: string): PartyTheme {
   if (partyName.trim().toLowerCase() === "independent") {
     return INDEPENDENT_THEME;
+  }
+  // 141: the President's chosen color wins; the fixed palette stays the
+  // fallback for parties without one (and for a malformed value, which
+  // buildPartyColorTheme refuses rather than rendering).
+  if (partyColor) {
+    const chosen = buildPartyColorTheme(partyColor);
+    if (chosen) return chosen;
   }
   return THEME_PALETTE[partyIndex % THEME_PALETTE.length];
 }
@@ -497,7 +583,7 @@ export default function CurrentElectionPage() {
                     >
                       {partyGroups.map((group, groupIndex) => {
                         const isSelected = selectedParty === group.name;
-                        const theme = getPartyTheme(group.name, groupIndex);
+                        const theme = getPartyTheme(group.name, groupIndex, group.color);
                         const tabId = `tab-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                         const panelId = `panel-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                         return (
@@ -557,7 +643,7 @@ export default function CurrentElectionPage() {
                 <div>
                   {partyGroups.map((group, groupIndex) => {
                     const isSelected = selectedParty === group.name;
-                    const theme = getPartyTheme(group.name, groupIndex);
+                    const theme = getPartyTheme(group.name, groupIndex, group.color);
                     const tabId = `tab-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                     const panelId = `panel-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                     return (

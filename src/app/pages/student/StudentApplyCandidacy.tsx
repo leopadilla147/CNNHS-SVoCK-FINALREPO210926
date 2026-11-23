@@ -3,6 +3,7 @@ import { AlertCircle, Upload, CheckCircle, XCircle, FileImage, FileDown, Pencil,
 import { motion, AnimatePresence } from "motion/react";
 import { useApp, Candidate } from "../../context/AppContext";
 import { EAFPreviewDocument } from "../../components/EAFPreviewDocument";
+import { PartyColorField } from "../../components/PartyColorPicker";
 import StudentOfficialResults from "../../components/StudentOfficialResults";
 import { type PastElectionResults, reapplyPartyCandidacyRpc, submitCandidacyRpc, uploadCandidateImage, fetchCandidateGate, fetchEafSignatoriesRpc, getPastElectionResults } from "../../lib/supabaseData";
 import { isSupabaseConfigured, supabase } from "../../lib/supabase";
@@ -66,26 +67,6 @@ const STEP_INSTRUCTIONS = [
 
 const PSGC_API = "https://psgc.gitlab.io/api";
 const REGION_V_CODE = "050000000";
-
-/**
- * 141: preset ballot colors the founding President picks from.  All sit in
- * the Tailwind 600-700 range — dark enough for white text and for the
- * ballot's derived tints to stay readable (maroon leads as the school
- * color).  Leaving the swatch empty keeps the ballot's automatic palette
- * color for the party.
- */
-const PARTY_COLOR_SWATCHES: { hex: string; label: string }[] = [
-  { hex: "#5C0102", label: "Maroon" },
-  { hex: "#B91C1C", label: "Red" },
-  { hex: "#EA580C", label: "Orange" },
-  { hex: "#D97706", label: "Amber" },
-  { hex: "#4D7C0F", label: "Olive" },
-  { hex: "#047857", label: "Green" },
-  { hex: "#0E7490", label: "Cyan" },
-  { hex: "#1D4ED8", label: "Blue" },
-  { hex: "#6D28D9", label: "Violet" },
-  { hex: "#DB2777", label: "Pink" },
-];
 
 interface Province { code: string; name: string; regionCode: string; }
 interface City { code: string; name: string; provinceCode: string; }
@@ -555,6 +536,15 @@ export default function StudentApplyCandidacy() {
   // Derived from form.gradeLevel because a party's offices — and therefore
   // whether it is full — depend on the grade the student is running for.
   const partyOptions = buildPartyOptions(parties, candidates, electionPeriod, form.gradeLevel);
+  // 141b: colors other parties already wear — powers the picker's duplicate
+  // warning.  The student's own party is excluded (case-insensitive) so a
+  // revision never warns about its own saved color.
+  const takenPartyColors = partyOptions.flatMap((party) =>
+    party.color &&
+    party.name.trim().toLowerCase() !== form.newPartyName.trim().toLowerCase()
+      ? [{ name: party.name, color: party.color }]
+      : [],
+  );
   const existingParties = partyOptions.map((party) => party.name);
   const joinableParties = partyOptions.filter((party) => !party.blockedReason);
   const selectedParty = partyOptions.find((party) => party.name === form.partyAffiliation);
@@ -2549,43 +2539,11 @@ export default function StudentApplyCandidacy() {
                             lockPartyPosition — party name and position freeze on a
                             revision, but this is the one party field its President
                             may still retint (141's update branch gates the write). */}
-                        <label className="block text-sm text-gray-700 mt-4 mb-1.5">Party Color</label>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {PARTY_COLOR_SWATCHES.map((swatch) => {
-                            const selected = form.newPartyColor === swatch.hex;
-                            return (
-                              <button
-                                key={swatch.hex}
-                                type="button"
-                                title={swatch.label}
-                                aria-pressed={selected}
-                                aria-label={`${swatch.label} party color`}
-                                onClick={() => update("newPartyColor", swatch.hex)}
-                                className={`w-7 h-7 rounded-full border-2 transition-all duration-150 ${
-                                  selected
-                                    ? "border-gray-900 scale-110 shadow-md"
-                                    : "border-white shadow-sm hover:scale-110 hover:shadow-md"
-                                }`}
-                                style={{ backgroundColor: swatch.hex }}
-                              />
-                            );
-                          })}
-                          <button
-                            type="button"
-                            aria-pressed={!form.newPartyColor}
-                            onClick={() => update("newPartyColor", "")}
-                            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-                              !form.newPartyColor
-                                ? "bg-gray-900 text-white border-gray-900"
-                                : "bg-white text-gray-600 border-gray-300 hover:border-gray-500"
-                            }`}
-                          >
-                            Automatic
-                          </button>
-                        </div>
-                        <p className="text-xs text-gray-400 mt-1">
-                          Optional — the color your party wears on the public ballot. Leave on Automatic and the ballot assigns one for you.
-                        </p>
+                        <PartyColorField
+                          value={form.newPartyColor}
+                          onChange={(hex) => update("newPartyColor", hex)}
+                          takenColors={takenPartyColors}
+                        />
                       </div>
                     )}
 

@@ -19,6 +19,7 @@ import type {
   StudentMasterlistEntry,
   UserRole,
 } from "../context/AppContext";
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "./supabase";
 import { clearSessionToken, saveSessionToken } from "./session";
 import { canonicalAuditRole } from "./auditRoles";
@@ -189,6 +190,51 @@ export async function checkLrnRegistration(lrn: string): Promise<LrnRegistration
     .eq("enrollment_status", "enrolled")
     .maybeSingle();
   return { inStudents: false, studentStatus: null, inMasterlist: Boolean(master) };
+}
+
+/**
+ * Shape returned by the 143 RPC `check_registration_email` — booleans
+ * only, never any PII (names, emails of others, hashes).
+ */
+export interface EmailRegistrationCheck {
+  /** A students row (any status) already uses this email. */
+  inStudents: boolean;
+  /** An adminprofiles (staff) row already uses this email. */
+  inStaff: boolean;
+}
+
+/**
+ * Live "already registered?" pre-check (REG-EMAIL-02) — the email sibling
+ * of checkLrnRegistration.  Pure UX: the send_registration_code edge
+ * function still rejects taken emails at Send-click (409) and the 001
+ * unique constraints reject them at insert.  If the 143 RPC is not applied
+ * yet, this degrades to "not taken" and those two enforcement layers carry
+ * on exactly as before.
+ */
+export async function checkEmailRegistration(email: string): Promise<EmailRegistrationCheck> {
+  const client = requireSupabase();
+  const value = email.trim();
+
+  const { data, error } = await client.rpc("check_registration_email", { p_email: value });
+  if (!error && data) {
+    // Older supabase-js builds hand back a raw JSON string for scalar json
+    // returns — parse before mapping (same as checkLrnRegistration).
+    const raw = typeof data === "string" ? (JSON.parse(data) as unknown) : data;
+    const row = (Array.isArray(raw) ? raw[0] : raw) as Partial<EmailRegistrationCheck> & {
+      in_students?: boolean;
+      in_staff?: boolean;
+    } | null;
+    if (row) {
+      return {
+        inStudents: Boolean(row.in_students ?? row.inStudents),
+        inStaff: Boolean(row.in_staff ?? row.inStaff),
+      };
+    }
+  }
+
+  // Fallback (143 not applied yet): report NOT taken — the Send-click 409
+  // and the insert-time duplicate-key guard remain the real enforcement.
+  return { inStudents: false, inStaff: false };
 }
 
 /** The masterlist columns the registration form verifies against. */
@@ -1438,7 +1484,46 @@ export async function notifyStudentReviewEmail(studentId: string): Promise<void>
     body: { studentId },
   });
   if (error) {
-    throw new Error("Unable to send the notification email right now. Please try again later.");
+    throw new Error(await functionErrorMessage(error));
+  }
+}
+
+/**
+ * The edge functions answer with { error: "<user-facing message>" } and a
+ * status that already says which branch failed (400 bad request, 401/403
+ * identity, 404 unknown row, 500 not configured / unexpected, 502 provider
+ * rejected).  surfacing that body keeps the generic "try again later" copy
+ * for the provider case while making misconfiguration / schema drift
+ * diagnosable from the toast instead of only from the function logs.
+ */
+async function functionErrorMessage(error: unknown): Promise<string> {
+  if (error instanceof FunctionsHttpError) {
+    const body = await error.context.json().catch(() => null);
+    const message = (body as { error?: unknown } | null)?.error;
+    if (typeof message === "string" && message.length > 0) return message;
+  }
+  return "Unable to send the notification email right now. Please try again later.";
+}
+
+/**
+ * Candidacy review email (approve / reject) — the candidacy twin of
+ * notifyStudentReviewEmail above.  Fires the notify_candidacy_review edge
+ * function AFTER a successful review_candidacy_rpc call; the function
+ * resolves the verdict, the recipient, and the message body from the
+ * DATABASE (the live candidates row + the account students row), never
+ * from the client: a tampered request can only ever (re)send the truthful
+ * email for a review that already happened.  Identity rides the
+ * x-session-token side channel; the function re-checks the adminprofiles
+ * gate itself.  Callers treat a throw as best-effort: the review already
+ * stands, only the email failed.
+ */
+export async function notifyCandidacyReviewEmail(candidateId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.functions.invoke("notify_candidacy_review", {
+    body: { candidateId },
+  });
+  if (error) {
+    throw new Error(await functionErrorMessage(error));
   }
 }
 
@@ -1641,6 +1726,54 @@ export async function resetPasswordWithCode(
     p_email: email,
     p_code: code,
     p_new_password: newPassword,
+  });
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * Registration email verification — send half.  Posts { email } to the
+ * send_registration_code edge function (migration 142 + verify_jwt = false;
+ * pre-registration, so no x-session-token exists yet and none is attached).
+ *
+ * Unlike the forgot-password flow there is NO anti-enumeration contract:
+ * the function rejects an email that is already registered with 409 and
+ * throttled repeats with 429, and those server-provided messages ARE the
+ * user-facing copy — they are extracted from the error response body when
+ * present, falling back to a generic infrastructure message.
+ */
+export async function sendRegistrationEmailCode(email: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.functions.invoke("send_registration_code", {
+    body: { email },
+  });
+  if (error) {
+    let message = "Unable to send the verification code right now. Please try again later.";
+    const context = (error as { context?: Response }).context;
+    if (context) {
+      try {
+        const body = (await context.json()) as { error?: unknown };
+        if (typeof body?.error === "string" && body.error) message = body.error;
+      } catch {
+        // Body unreadable (HTML error page, empty) — keep the generic text.
+      }
+    }
+    throw new Error(message);
+  }
+}
+
+/**
+ * Registration email verification — verify half.  The code goes to the
+ * verify_registration_email RPC (migration 142, SECURITY DEFINER; granted
+ * to anon per the 108 convention because the caller has no session yet).
+ * Success flips the stored code row to verified — the actual consumption
+ * happens server-side, in the BEFORE INSERT trigger that gates the anon
+ * students insert (the client cannot skip it by posting directly).
+ */
+export async function verifyRegistrationEmail(email: string, code: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.rpc("verify_registration_email", {
+    p_email: email,
+    p_code: code,
   });
   if (error) throw new Error(error.message);
 }

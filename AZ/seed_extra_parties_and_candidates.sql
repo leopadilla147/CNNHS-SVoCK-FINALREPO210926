@@ -9,10 +9,13 @@
 --
 -- WHAT LANDS
 --   parties     3 rows, fixed ids so a re-run fails loudly on the
---               primary key instead of quietly duplicating:
---                 Bagong Alab Alliance
---                 Samahan ng Kabataan Tungo sa Kinabukasan
---                 Pagbabago at Serbisyo Party
+--               primary key instead of quietly duplicating, each with a
+--               ballot color (141) chosen from the Apply page's swatch
+--               palette, so the public ballot wears colors a President
+--               could have picked:
+--                 Bagong Alab Alliance                       #5C0102 maroon
+--                 Samahan ng Kabataan Tungo sa Kinabukasan   #1D4ED8 blue
+--                 Pagbabago at Serbisyo Party                #047857 green
 --   candidates  46 rows, all status = 'approved':
 --                 Party A (LRN 999900000021-034)  full 13-seat slate
 --                 Party B (LRN 999900000039-052)  full 13-seat slate
@@ -93,6 +96,10 @@
 --   composite FK (party_id, election_period_id)
 --     -> parties(id, election_period_id)                 052:272
 --   parties unique (name, election_period_id)            052:262
+--   parties.color 6-digit hex CHECK (parties_color_hex_format)  141
+--     -- the column itself arrives with 141_party_color.sql; this
+--     -- file hard-requires it (see the guard below), the same way
+--     -- the INSERT above hard-requires 052's election_period_id
 --   multiple candidates per (party, position) are legal  055:50
 --     dropped the old unique -- that is what lets 2
 --     independents share President etc.
@@ -191,6 +198,18 @@ begin
     raise exception 'These students already have a candidacy in this period: %. They cannot run twice (unique student_id + election_period_id). Use a different period or remove those candidacies first.', v_conflict;
   end if;
 
+  -- 141: the parties INSERT below writes the ballot color, so the column
+  -- must exist.  Failing here names the missing migration instead of a
+  -- bare "column color of relation parties does not exist".
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'parties'
+      and column_name = 'color'
+  ) then
+    raise exception 'public.parties has no color column. Apply supabase/migrations/141_party_color.sql first, then re-run this seed.';
+  end if;
+
   select string_agg(p.id::text, ', ') into v_conflict
   from unnest(v_parties) as p(id)
   where exists (
@@ -213,12 +232,15 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
--- 1) PARTIES -- 3 rows (fixed ids, so re-runs fail loudly on the PK)
+-- 1) PARTIES -- 3 rows (fixed ids, so re-runs fail loudly on the PK).
+--    Each carries a ballot color (141) from the Apply page's swatch
+--    palette, so the public ballot wears the color its President would
+--    have picked; the parties_color_hex_format CHECK backstops the hex.
 -- ---------------------------------------------------------------------
-INSERT INTO public.parties (id, name, description, president_student_id, created_at, election_period_id) VALUES
-  ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d401', 'Bagong Alab Alliance', 'Full-slate test party A - 14 seats, party-president approval flow live.', null, now(), pg_temp.seed_election_period_id()),
-  ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d402', 'Samahan ng Kabataan Tungo sa Kinabukasan', 'Full-slate test party B - 14 seats, party-president approval flow live.', null, now(), pg_temp.seed_election_period_id()),
-  ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d403', 'Pagbabago at Serbisyo Party', 'Full-slate test party C - 14 seats, party-president approval flow live.', null, now(), pg_temp.seed_election_period_id());
+INSERT INTO public.parties (id, name, description, president_student_id, created_at, election_period_id, color) VALUES
+  ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d401', 'Bagong Alab Alliance', 'Full-slate test party A - 14 seats, party-president approval flow live.', null, now(), pg_temp.seed_election_period_id(), '#5C0102'),
+  ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d402', 'Samahan ng Kabataan Tungo sa Kinabukasan', 'Full-slate test party B - 14 seats, party-president approval flow live.', null, now(), pg_temp.seed_election_period_id(), '#1D4ED8'),
+  ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d403', 'Pagbabago at Serbisyo Party', 'Full-slate test party C - 14 seats, party-president approval flow live.', null, now(), pg_temp.seed_election_period_id(), '#047857');
 
 -- ---------------------------------------------------------------------
 -- 2) CANDIDATES -- 46 rows, keyed by lrn so they resolve to whatever
@@ -409,3 +431,11 @@ select
       ))                                                                                as grade_gate_mismatches,
   public.current_election_period_id()                                                    as current_period,
   pg_temp.seed_election_period_id()                                                      as seeded_into;
+
+-- The 3 parties' ballot colors (141) as written -- expect maroon, blue
+-- and green, one per slate, all passing the parties_color_hex_format
+-- CHECK (the INSERT above would have rolled everything back otherwise).
+select name, color
+from public.parties
+where id in ('b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d401', 'b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d402', 'b1a0f8e2-3c47-4d9a-9e21-7f0a61c3d403')
+order by name;

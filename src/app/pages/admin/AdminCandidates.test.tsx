@@ -1,23 +1,43 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AdminCandidates from "./AdminCandidates";
 import type { Candidate } from "../../context/AppContext";
 
-const { mockUseApp } = vi.hoisted(() => ({
+const {
+  mockUseApp,
+  mockConfirm,
+  mockReviewCandidacyRpc,
+  mockNotifyCandidacyReviewEmail,
+  mockToastSuccess,
+  mockToastError,
+} = vi.hoisted(() => ({
   mockUseApp: vi.fn(),
+  mockConfirm: vi.fn(),
+  mockReviewCandidacyRpc: vi.fn(),
+  mockNotifyCandidacyReviewEmail: vi.fn(),
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn(),
 }));
 
 vi.mock("../../lib/supabaseData", () => ({
-  reviewCandidacyRpc: vi.fn(),
+  reviewCandidacyRpc: mockReviewCandidacyRpc,
   insertAuditLog: vi.fn(),
+  notifyCandidacyReviewEmail: mockNotifyCandidacyReviewEmail,
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: mockToastSuccess, error: mockToastError },
 }));
 
 // The confirm dialog is a generic utility with its own tests; these are about
-// the page's filter behaviour, so no action ever needs confirming.
+// the page's filter behaviour, so no action ever needs confirming.  (With no
+// implementation, mockConfirm resolves undefined — falsy, so confirmed
+// actions early-return exactly as before.  The emailer tests below flip it
+// to resolve true.)
 vi.mock("../../lib/useConfirm", () => ({
-  useConfirm: () => ({ confirm: vi.fn(), dialog: null }),
+  useConfirm: () => ({ confirm: mockConfirm, dialog: null }),
 }));
 
 vi.mock("../../context/AppContext", async () => {
@@ -299,5 +319,101 @@ describe("AdminCandidates rejection dialog junk guard (SAME-01)", () => {
     await user.clear(screen.getByPlaceholderText(/Specify the reason/i));
     await user.type(screen.getByPlaceholderText(/Specify the reason/i), "Submitted a falsified medical certificate.");
     expect(screen.getByRole("button", { name: "Reject Candidate" })).toBeEnabled();
+  });
+});
+
+describe("AdminCandidates review emailer", () => {
+  // The verdict email resolves its recipient from the DATABASE (the edge
+  // function re-reads the rows) — the page just hands over the candidate id
+  // and reports the outcome via toast.  These tests pin that hand-off.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockConfirm.mockResolvedValue(true);
+    mockUseApp.mockReturnValue({
+      currentUser: {
+        id: "1",
+        name: "Screening Commissioner",
+        role: "admin",
+        commissionerRole: "screening_validation",
+      },
+      candidates: [candidate("pending", "1", "Email Applicant")],
+      setCandidates: vi.fn(),
+      electionPeriod: {},
+      addLog: vi.fn(),
+      insertNotification: vi.fn(),
+      students: [
+        {
+          id: "student-1",
+          firstName: "Test",
+          lastName: "Email Applicant",
+          gradeLevel: "Grade 12",
+          gender: "Male",
+          birthdate: "2010-05-01",
+          lrn: "123456789012",
+          status: "approved",
+          email: "student1@cnnhs.edu",
+          registeredAt: "2026-01-10",
+        },
+      ],
+    });
+  });
+
+  async function openDetails(user: ReturnType<typeof userEvent.setup>) {
+    renderPage();
+    await expandParties(user);
+    await user.click(screen.getByRole("button", { name: /View Application Details/i }));
+  }
+
+  it("sends the approval email after a successful approve", async () => {
+    const user = userEvent.setup();
+    await openDetails(user);
+    // The exact accessible name — /Approve/i also matches the "approved"
+    // status chip on the page behind the modal.
+    await user.click(screen.getByRole("button", { name: "\u2713 Approve" }));
+
+    await waitFor(() => expect(mockNotifyCandidacyReviewEmail).toHaveBeenCalledTimes(1));
+    expect(mockNotifyCandidacyReviewEmail).toHaveBeenCalledWith("1");
+    expect(mockReviewCandidacyRpc).toHaveBeenCalledWith("1", "approve", undefined, undefined, undefined, "1");
+    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the rejection email after a successful reject", async () => {
+    const user = userEvent.setup();
+    await openDetails(user);
+    await user.click(screen.getByRole("button", { name: /Reject/i }));
+
+    await user.click(screen.getByRole("checkbox", { name: "Incomplete Documents" }));
+    await user.type(
+      screen.getByPlaceholderText(/Explain the decision for the student/i),
+      "The submitted documents are incomplete.",
+    );
+    await user.click(screen.getByRole("button", { name: "Reject Candidate" }));
+
+    await waitFor(() => expect(mockNotifyCandidacyReviewEmail).toHaveBeenCalledTimes(1));
+    expect(mockNotifyCandidacyReviewEmail).toHaveBeenCalledWith("1");
+    expect(mockReviewCandidacyRpc).toHaveBeenCalledWith(
+      "1",
+      "reject",
+      "Incomplete Documents",
+      "The submitted documents are incomplete.",
+      "low",
+      "1",
+    );
+    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the approval when the email send fails", async () => {
+    mockNotifyCandidacyReviewEmail.mockRejectedValueOnce(new Error("send failed"));
+    const user = userEvent.setup();
+    await openDetails(user);
+    await user.click(screen.getByRole("button", { name: "\u2713 Approve" }));
+
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith("The candidate was approved, but the notification email failed to send."),
+    );
+    // The review RPC still ran — a failed email never blocks the verdict —
+    // and the success toast is suppressed in favour of the failure one.
+    expect(mockReviewCandidacyRpc).toHaveBeenCalled();
+    expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 });

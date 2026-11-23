@@ -45,10 +45,24 @@ verify_jwt = false
 [functions.send_password_reset]
 verify_jwt = false
 
+# send_registration_code is PRE-LOGIN (registration email verification):
+# no session token and no platform JWT exist yet, so JWT verification must
+# stay off.  Abuse is bounded by the function's per-email throttle + daily
+# cap and the 142 verify RPC's shared 023 login lockout, not by a JWT.
+[functions.send_registration_code]
+verify_jwt = false
+
 # notify_student_review (student registration approve/reject emails)
 # authenticates via the x-session-token side channel — same reasoning as
 # create_commissioner/create_sslg_adviser above: identity resolves from
 # the 022 sessions table + an adminprofiles membership gate, not a
 # platform JWT.
 [functions.notify_student_review]
+verify_jwt = false
+
+# notify_candidacy_review (candidacy application approve/reject emails)
+# authenticates via the x-session-token side channel — same reasoning as
+# notify_student_review above: identity resolves from the 022 sessions
+# table + the review RPC's own adminprofiles gate, not a platform JWT.
+[functions.notify_candidacy_review]
 verify_jwt = false

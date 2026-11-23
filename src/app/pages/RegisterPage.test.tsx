@@ -25,6 +25,10 @@ const {
   mockRegisterStudentDirect,
   mockCheckLrnRegistration,
   mockGetMasterlistRecord,
+  mockSendRegistrationEmailCode,
+  mockVerifyRegistrationEmail,
+  mockCheckEmailDomain,
+  mockCheckEmailRegistration,
   mockConfirm,
 } = vi.hoisted(() => ({
   mockSetStudents: vi.fn(),
@@ -33,6 +37,10 @@ const {
   mockRegisterStudentDirect: vi.fn(),
   mockCheckLrnRegistration: vi.fn(),
   mockGetMasterlistRecord: vi.fn(),
+  mockSendRegistrationEmailCode: vi.fn(),
+  mockVerifyRegistrationEmail: vi.fn(),
+  mockCheckEmailDomain: vi.fn(),
+  mockCheckEmailRegistration: vi.fn(),
   mockConfirm: vi.fn(),
 }));
 
@@ -58,12 +66,26 @@ vi.mock("../lib/supabaseData", async (importOriginal) => {
     registerStudentDirect: mockRegisterStudentDirect,
     checkLrnRegistration: mockCheckLrnRegistration,
     getMasterlistRecord: mockGetMasterlistRecord,
+    sendRegistrationEmailCode: mockSendRegistrationEmailCode,
+    verifyRegistrationEmail: mockVerifyRegistrationEmail,
+    checkEmailRegistration: mockCheckEmailRegistration,
   };
 });
 
 vi.mock("../lib/useConfirm", () => ({
   useConfirm: () => ({ confirm: mockConfirm, dialog: null }),
 }));
+
+// The domain deliverability check must never hit the real network — the
+// DNS-over-HTTPS resolver is mocked; extractEmailDomain stays REAL so the
+// effect's format gating is exercised.
+vi.mock("../lib/emailDomain", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/emailDomain")>();
+  return {
+    ...actual,
+    checkEmailDomainDeliverable: mockCheckEmailDomain,
+  };
+});
 
 const LRN = "123456789012";
 
@@ -130,7 +152,31 @@ function fillRegistrationForm(overrides: Record<string, string> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockConfirm.mockResolvedValue(true);
+  // Default: every typed domain resolves as deliverable — the individual
+  // tests that exercise the "bad" or "unknown" verdicts override this.
+  mockCheckEmailDomain.mockResolvedValue(true);
+  // Default: no typed email is registered yet — the tests that exercise the
+  // live "already registered?" banner override this.
+  mockCheckEmailRegistration.mockResolvedValue({ inStudents: false, inStaff: false });
 });
+
+// Drive the email-verification UI (142) through its happy path: Send ->
+// code input appears -> type the code -> Verify -> green badge.  Every
+// submit-path test must run this first — the form refuses to submit an
+// unverified address.
+async function verifyEmail() {
+  mockSendRegistrationEmailCode.mockResolvedValue(undefined);
+  mockVerifyRegistrationEmail.mockResolvedValue(undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Send Verification Code" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("Email verification code")).toBeInTheDocument(),
+  );
+  fireEvent.change(screen.getByLabelText("Email verification code"), {
+    target: { value: "ABCD2345" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+  await waitFor(() => expect(screen.getByText(/Email verified/i)).toBeInTheDocument());
+}
 
 describe("RegisterPage (LRN-first redesign)", () => {
   it("renders LRN first, then the name row, then grade/gender/birthdate in one 3-column row", () => {
@@ -254,6 +300,7 @@ describe("RegisterPage (LRN-first redesign)", () => {
     );
 
     fillRegistrationForm({ grade: "Grade 8" }); // wrong grade level on purpose
+    await verifyEmail();
     fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
 
     await waitFor(() =>
@@ -292,6 +339,7 @@ describe("RegisterPage (LRN-first redesign)", () => {
     );
 
     fillRegistrationForm();
+    await verifyEmail();
     fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
 
     await waitFor(() => expect(mockRegisterStudentDirect).toHaveBeenCalledTimes(1));
@@ -347,6 +395,7 @@ describe("RegisterPage (LRN-first redesign)", () => {
 
     // An exact match without a middle name still registers and auto-approves.
     fillRegistrationForm({ middleName: "" });
+    await verifyEmail();
     fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
 
     await waitFor(() => expect(mockRegisterStudentDirect).toHaveBeenCalledTimes(1));
@@ -394,10 +443,201 @@ describe("RegisterPage (LRN-first redesign)", () => {
       birthdate: "2011-03-15",
       email: "juan.delacruz@cnnhs.edu",
     });
+    await verifyEmail();
     fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
 
     await waitFor(() => expect(mockRegisterStudentDirect).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Registration Submitted!")).toBeInTheDocument();
     expect(screen.getByText(/awaiting SSLG Adviser review/i)).toBeInTheDocument();
+  });
+
+  it("blocks submission until the email address is verified (142)", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: false,
+    });
+
+    renderPage();
+    typeLrn();
+    await screen.findByText(/not found in the system or the Student Masterlist/i, {}, { timeout: 2000 });
+
+    fillRegistrationForm();
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+
+    expect(screen.getByText(/verify this email address with the code/i)).toBeInTheDocument();
+    expect(mockRegisterStudentDirect).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("sends a code to the typed email and surfaces send failures verbatim", async () => {
+    renderPage();
+
+    // Send button stays disabled until the address is well-formed.
+    const send = () => screen.getByRole("button", { name: "Send Verification Code" });
+    expect(send()).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("your.email@example.com"), {
+      target: { value: "not-an-email" },
+    });
+    expect(send()).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("your.email@example.com"), {
+      target: { value: "maria.santos@cnnhs.edu" },
+    });
+    expect(send()).toBeEnabled();
+
+    mockSendRegistrationEmailCode.mockRejectedValueOnce(
+      new Error("This email is already registered. Please log in instead or use a different email."),
+    );
+    fireEvent.click(send());
+    await waitFor(() =>
+      expect(screen.getByText(/already registered/i)).toBeInTheDocument(),
+    );
+    expect(mockSendRegistrationEmailCode).toHaveBeenCalledWith("maria.santos@cnnhs.edu");
+    expect(screen.queryByLabelText("Email verification code")).toBeNull();
+  });
+
+  it("rejects a wrong code, then accepts the right one and unblocks submission", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: false,
+    });
+    mockRegisterStudentDirect.mockResolvedValue({
+      id: "s-9",
+      firstName: "Maria",
+      lastName: "Santos",
+      gradeLevel: "Grade 7",
+      gender: "Female",
+      birthdate: "2012-05-01",
+      lrn: LRN,
+      email: "maria.santos@cnnhs.edu",
+      status: "pending",
+      registeredAt: "2026-10-27",
+    });
+
+    renderPage();
+    typeLrn();
+    await screen.findByText(/not found in the system or the Student Masterlist/i, {}, { timeout: 2000 });
+    fillRegistrationForm();
+
+    mockSendRegistrationEmailCode.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Send Verification Code" }));
+    const codeInput = await screen.findByLabelText("Email verification code");
+    fireEvent.change(codeInput, { target: { value: "WRONG123" } });
+
+    mockVerifyRegistrationEmail.mockRejectedValueOnce(new Error("Invalid or expired verification code"));
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Invalid or expired verification code/i)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/Email verified/i)).toBeNull();
+
+    mockVerifyRegistrationEmail.mockResolvedValueOnce(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(screen.getByText(/Email verified/i)).toBeInTheDocument());
+    expect(mockVerifyRegistrationEmail).toHaveBeenCalledWith("maria.santos@cnnhs.edu", "WRONG123");
+
+    // Verified -> the validation error is gone and the submit proceeds.
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+    await waitFor(() => expect(mockRegisterStudentDirect).toHaveBeenCalledTimes(1));
+  });
+
+  it("resets the verification when the email address is edited", async () => {
+    renderPage();
+    fillRegistrationForm();
+    await verifyEmail();
+
+    // Any edit to the address voids the verification — a new code is needed.
+    fireEvent.change(screen.getByPlaceholderText("your.email@example.com"), {
+      target: { value: "maria.santos2@cnnhs.edu" },
+    });
+    expect(screen.queryByText(/Email verified/i)).toBeNull();
+    expect(screen.queryByLabelText("Email verification code")).toBeNull();
+    // The cooldown still runs (label flips to Resend) and the button waits.
+    expect(screen.getByText(/Resend Code \(/)).toBeInTheDocument();
+  });
+
+  it("flags a non-existent email domain and blocks the code send and submission", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: false,
+    });
+    mockCheckEmailDomain.mockResolvedValue(false); // NXDOMAIN / no mail records
+
+    renderPage();
+    typeLrn();
+    await screen.findByText(/not found in the system or the Student Masterlist/i, {}, { timeout: 2000 });
+    fillRegistrationForm({ email: "maria@gmial.com" });
+
+    // The verdict lands after the 600ms domain-check debounce.
+    await waitFor(
+      () => expect(screen.getByText(/cannot receive mail/i)).toBeInTheDocument(),
+      { timeout: 2500 },
+    );
+    expect(screen.getByRole("button", { name: "Send Verification Code" })).toBeDisabled();
+    expect(mockSendRegistrationEmailCode).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+    expect(
+      await screen.findByText(/This email domain cannot receive mail — check the address for typos\./i),
+    ).toBeInTheDocument();
+    expect(mockRegisterStudentDirect).not.toHaveBeenCalled();
+  });
+
+  it("does not block when the domain lookup fails (unknown verdict)", async () => {
+    mockCheckEmailDomain.mockResolvedValue(null); // offline / resolver blocked
+
+    renderPage();
+    fillRegistrationForm();
+
+    // The check runs — and its "unknown" verdict renders no warning and
+    // leaves the code send available (the emailed OTP is the real gate).
+    await waitFor(
+      () => expect(mockCheckEmailDomain).toHaveBeenCalledWith("maria.santos@cnnhs.edu"),
+      { timeout: 2500 },
+    );
+    expect(screen.queryByText(/cannot receive mail/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Send Verification Code" })).toBeEnabled();
+  });
+
+  it("flags an already-registered student email as the address is typed (143)", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: false,
+    });
+    mockCheckEmailRegistration.mockResolvedValue({ inStudents: true, inStaff: false });
+
+    renderPage();
+    typeLrn();
+    await screen.findByText(/not found in the system or the Student Masterlist/i, {}, { timeout: 2000 });
+    fillRegistrationForm();
+
+    // The verdict lands after the 600ms registered-check debounce.
+    const banner = await waitFor(
+      () => screen.getByText(/This email is already registered\./i),
+      { timeout: 2500 },
+    );
+    expect(banner).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /log in instead/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send Verification Code" })).toBeDisabled();
+    expect(mockSendRegistrationEmailCode).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+    expect(mockRegisterStudentDirect).not.toHaveBeenCalled();
+  });
+
+  it("flags an email already used by a staff account the same way (143)", async () => {
+    mockCheckEmailRegistration.mockResolvedValue({ inStudents: false, inStaff: true });
+
+    renderPage();
+    fillRegistrationForm();
+
+    await waitFor(
+      () => expect(screen.getByText(/This email is already registered\./i)).toBeInTheDocument(),
+      { timeout: 2500 },
+    );
+    expect(screen.getByRole("button", { name: "Send Verification Code" })).toBeDisabled();
   });
 });

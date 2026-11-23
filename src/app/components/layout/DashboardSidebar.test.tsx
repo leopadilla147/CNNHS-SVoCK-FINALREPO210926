@@ -281,6 +281,31 @@ describe("DashboardSidebar", () => {
       expect(mockToastError).not.toHaveBeenCalled();
     });
 
+    it("mentions the ballot colors when the rpc reports them (142)", async () => {
+      mockConfirm.mockResolvedValueOnce(true);
+      mockRpc.mockResolvedValueOnce({
+        data: {
+          new_parties: 3,
+          new_candidates: 46,
+          party_colors: {
+            "Bagong Alab Alliance": "#5C0102",
+            "Samahan ng Kabataan Tungo sa Kinabukasan": "#1D4ED8",
+            "Pagbabago at Serbisyo Party": "#047857",
+          },
+        },
+        error: null,
+      });
+
+      renderSidebar();
+      fireEvent.click(screen.getByRole("button", { name: /Inject seed data/i }));
+
+      await waitFor(() => expect(mockToastSuccess).toHaveBeenCalled());
+      expect(mockToastSuccess).toHaveBeenCalledWith(
+        "Seed data injected: 3 parties (with ballot colors) and 46 candidates added to the active election period.",
+      );
+      expect(mockToastError).not.toHaveBeenCalled();
+    });
+
     it("surfaces the Postgres guard error verbatim when the rpc fails", async () => {
       mockConfirm.mockResolvedValueOnce(true);
       mockRpc.mockResolvedValueOnce({

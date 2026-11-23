@@ -76,6 +76,9 @@ function escapeHtml(value: string): string {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Deployed student login page — linked from the approval email.
+const LOGIN_URL = "https://cnnhs-svock.netlify.app/login";
+
 // The stored reason is one item per line (the review dialog joins the
 // Adviser's selected issues and notes with newlines).  Email renders each
 // non-empty line as a list item; the fallback covers legacy rejects made
@@ -225,6 +228,10 @@ serve(async (req) => {
         <p>Magandang araw, <strong>${safeName}</strong>,</p>
         <p>Maligayang pagbati! Ang iyong student registration sa SVoCK (CNNHS Student Online Voting & Complaints Kiosk) ay <strong style="color:#15803d;">APPROVED</strong> na ng SSLG Adviser.</p>
         <p>Maaari ka nang mag-log in gamit ang iyong nirehistrong email at password upang ma-access ang election system.</p>
+        <p style="margin:24px 0;">
+          <a href="${LOGIN_URL}" style="display:inline-block; background-color:#15803d; color:#ffffff; padding:12px 28px; border-radius:6px; text-decoration:none; font-weight:bold;">Mag-log in sa SVoCK</a>
+        </p>
+        <p style="font-size:13px; color:#555;">O pindutin ang link: <a href="${LOGIN_URL}" style="color:#15803d;">${LOGIN_URL}</a></p>
         <p style="font-size:13px; color:#555;">LRN: <strong>${safeLrn}</strong></p>
         <p>Kung hindi ikaw ang nag-register ng account na ito, makipag-ugnayan agad sa SSLG Adviser.</p>
         <p>Maraming salamat.</p>
@@ -234,6 +241,7 @@ serve(async (req) => {
         `Magandang araw, ${fullName || "Student"},\n\n` +
         `Maligayang pagbati! Ang iyong student registration sa SVoCK ay APPROVED na ng SSLG Adviser.\n` +
         `Maaari ka nang mag-log in gamit ang iyong nirehistrong email at password.\n` +
+        `Log in dito: ${LOGIN_URL}\n` +
         `LRN: ${lrn}\n\n` +
         `Kung hindi ikaw ang nag-register ng account na ito, makipag-ugnayan agad sa SSLG Adviser.\n\n` +
         `CNNHS-SVoCK Electoral Commission`;

@@ -253,20 +253,22 @@ describe("AdminComplaints sanctions (127)", () => {
     await user.selectOptions(screen.getByLabelText("Complaint decision"), "substantiated");
     await user.click(screen.getByRole("radio", { name: "Disqualification" }));
 
-    // The search narrows the picker by name or position.
+    // The search narrows the picker by name or position.  Picker rows carry
+    // the party suffix (128): "Name — Position · Party", and an unaffiliated
+    // candidate displays as "· Independent".
     await user.type(screen.getByLabelText("Search candidates to disqualify"), "vice");
-    expect(screen.getByRole("checkbox", { name: "Maria Santos — Vice President" })).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: "Juan Dela Cruz — President" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Maria Santos — Vice President · Independent" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Juan Dela Cruz — President · Independent" })).toBeNull();
 
     await user.clear(screen.getByLabelText("Search candidates to disqualify"));
-    await user.click(screen.getByRole("checkbox", { name: "Juan Dela Cruz — President" }));
-    await user.click(screen.getByRole("checkbox", { name: "Maria Santos — Vice President" }));
+    await user.click(screen.getByRole("checkbox", { name: "Juan Dela Cruz — President · Independent" }));
+    await user.click(screen.getByRole("checkbox", { name: "Maria Santos — Vice President · Independent" }));
 
     // The checked candidates collect in the "will be disqualified" list.
-    // Each name appears twice (picker row + the checked list).
+    // Each full label appears twice (picker row + the checked list).
     expect(screen.getByText("Will be disqualified (2)")).toBeInTheDocument();
-    expect(screen.getAllByText("Juan Dela Cruz — President").length).toBe(2);
-    expect(screen.getAllByText("Maria Santos — Vice President").length).toBe(2);
+    expect(screen.getAllByText("Juan Dela Cruz — President · Independent").length).toBe(2);
+    expect(screen.getAllByText("Maria Santos — Vice President · Independent").length).toBe(2);
 
     // Removing one drops it from the checked list (the picker row remains).
     await user.click(screen.getByRole("button", { name: /remove maria santos from the disqualification/i }));
@@ -283,7 +285,7 @@ describe("AdminComplaints sanctions (127)", () => {
     await user.type(screen.getByPlaceholderText(/Explain the decision/i), "Verified by the Commission on Ethics.");
     await user.selectOptions(screen.getByLabelText("Complaint decision"), "substantiated");
     await user.click(screen.getByRole("radio", { name: "Disqualification" }));
-    await user.click(screen.getByRole("checkbox", { name: "Juan Dela Cruz — President" }));
+    await user.click(screen.getByRole("checkbox", { name: "Juan Dela Cruz — President · Independent" }));
 
     // chip "Resolved" + the card's resolve control.
     await user.click(screen.getAllByRole("button", { name: "Resolved" })[1]);
@@ -330,7 +332,7 @@ describe("AdminComplaints sanctions (127)", () => {
     await user.type(screen.getByPlaceholderText(/Explain the decision/i), "Verified by the Commission on Ethics.");
     await user.selectOptions(screen.getByLabelText("Complaint decision"), "substantiated");
     await user.click(screen.getByRole("radio", { name: "Disqualification" }));
-    await user.click(screen.getByRole("checkbox", { name: "Juan Dela Cruz — President" }));
+    await user.click(screen.getByRole("checkbox", { name: "Juan Dela Cruz — President · Independent" }));
     await user.click(screen.getAllByRole("button", { name: "Resolved" })[1]);
 
     const gate = await screen.findByRole("dialog", { name: "Confirm disqualification" });

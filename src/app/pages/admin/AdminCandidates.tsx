@@ -4,10 +4,11 @@ import { Search, CheckCircle, XCircle, AlertCircle, Clock, Eye, FileCheck, Chevr
 import { motion, AnimatePresence } from "motion/react";
 import { useApp, Candidate } from "../../context/AppContext";
 import { positionRank } from "../../lib/partyScope";
-import { reviewCandidacyRpc, insertAuditLog } from "../../lib/supabaseData";
+import { reviewCandidacyRpc, insertAuditLog, notifyCandidacyReviewEmail } from "../../lib/supabaseData";
 import { isSupabaseConfigured } from "../../lib/supabase";
 import { hasMeaningfulText } from "../../lib/wordCount";
 import { useConfirm } from "../../lib/useConfirm";
+import { toast } from "sonner";
 import { ImageLightbox } from "../../components/EvidencePreview";
 
 const PARTY_COLORS: Record<string, { bg: string; border: string; badge: string; text: string }> = {
@@ -183,6 +184,25 @@ export default function AdminCandidates() {
           link: "/student/dashboard",
         });
       }
+      // Email the student through the system emailer (Brevo, via the
+      // notify_candidacy_review edge function).  The review already stands,
+      // so a failed send never blocks the approval — it only warns.
+      if (isSupabaseConfigured) {
+        try {
+          await notifyCandidacyReviewEmail(candidate.id);
+          toast.success(`Approval email sent to ${student?.email || candidate.email || "the student"}.`);
+        } catch (emailErr) {
+          console.error("notify_candidacy_review (approve) failed:", emailErr);
+          toast.error("The candidate was approved, but the notification email failed to send.");
+          addLog({
+            user: logUser,
+            role: "Admin",
+            action: "Approval Email Failed",
+            details: `Approved ${candidate.givenName} ${candidate.surname} for ${candidate.position}, but the notification email failed to send.`,
+            type: "error",
+          });
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";
       setActionError(msg);
@@ -241,6 +261,26 @@ export default function AdminCandidates() {
           message: `Your candidacy for ${rejectDialog.position} has been rejected. Reason: ${rejectReason} (${rejectTier === "high" ? "Disqualified" : "Resubmission allowed"}).`,
           link: "/student/apply",
         });
+      }
+      // Email the student the recorded explanation through the system
+      // emailer (Brevo, via the notify_candidacy_review edge function).
+      // Best-effort: the rejection stands even if the send fails, but the
+      // reviewer must see that it did.
+      if (isSupabaseConfigured) {
+        try {
+          await notifyCandidacyReviewEmail(rejectDialog.id);
+          toast.success(`Rejection email sent to ${student?.email || rejectDialog.email || "the student"}.`);
+        } catch (emailErr) {
+          console.error("notify_candidacy_review (reject) failed:", emailErr);
+          toast.error("The candidate was rejected, but the notification email failed to send.");
+          addLog({
+            user: logUser,
+            role: "Admin",
+            action: "Rejection Email Failed",
+            details: `Rejected ${rejectDialog.givenName} ${rejectDialog.surname} for ${rejectDialog.position}, but the notification email failed to send.`,
+            type: "error",
+          });
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";

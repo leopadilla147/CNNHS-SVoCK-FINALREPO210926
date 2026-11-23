@@ -30,7 +30,8 @@
 --      candidacies -- audit_logs are permanent by design and untouched)
 --      batch lrns through public.students, scoped to the pasted period)
 --   5. this batch's 3 parties                         (by fixed id +
---      period; party_members cascade via 011:49)
+--      period; party_members cascade via 011:49, and the party row's
+--      141 ballot color goes with the row)
 --   6. this period's frozen past-election snapshot rows and archived
 --      ballots (the 061/064/085 past_* tables and 138's votes_archive
 --      reference election_periods ON DELETE RESTRICT, so they must go
@@ -273,7 +274,9 @@ where n.user_id = s.id
 
 -- ---------------------------------------------------------------------
 -- 5) PARTIES -- this batch's 3 rows, by fixed id + period.
---    party_members (011:49) cascades with them.
+--    party_members (011:49) cascades with them; the parties.color value
+--    (141, the seed's chosen ballot color) is not referenced by any
+--    other table and dies with the row, so no extra step is needed.
 -- ---------------------------------------------------------------------
 delete from public.parties p
 where p.election_period_id = pg_temp.seed_election_period_id()

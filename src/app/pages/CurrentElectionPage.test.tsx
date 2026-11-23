@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import CurrentElectionPage, {
   buildPartyColorTheme,
+  buildPartyThemes,
   getPartyTheme,
   groupCandidatesByParty,
 } from "./CurrentElectionPage";
@@ -272,5 +273,64 @@ describe("party ballot colors (141)", () => {
     // Palette index 0 is the school maroon #5C0102.
     const slateLabel = screen.getAllByText("Party Slate")[0];
     expect(slateLabel.style.color).toBe("rgb(92, 1, 2)");
+  });
+
+  describe("automatic palette de-duplication (141b)", () => {
+    const group = (name: string, color?: string) => ({
+      name,
+      ...(color ? { color } : {}),
+      candidates: [],
+    });
+
+    it("keeps the plain index-based palette when nothing is claimed", () => {
+      const themes = buildPartyThemes([group("Alpha"), group("Beta")]);
+      expect(themes.get("alpha")?.primary).toBe("#5C0102"); // index 0
+      expect(themes.get("beta")?.primary).toBe("#1D4ED8"); // index 1
+    });
+
+    it("skips a palette entry an explicit pick already wears", () => {
+      // Beta is automatic at index 0; Alpha at index 1 explicitly picked the
+      // maroon Beta would inherit — Beta advances to the next free entry.
+      const themes = buildPartyThemes([group("Beta"), group("Alpha", "#5C0102")]);
+      expect(themes.get("alpha")?.primary).toBe("#5C0102");
+      expect(themes.get("beta")?.primary).toBe("#1D4ED8"); // palette index 1
+    });
+
+    it("an automatic party never duplicates another automatic party", () => {
+      // Alpha explicitly wears palette index 1; Beta shifts to index 2 and
+      // claims it, so Gamma (index 2) must move on to index 3.
+      const themes = buildPartyThemes([
+        group("Alpha", "#1D4ED8"),
+        group("Beta"),
+        group("Gamma"),
+      ]);
+      expect(themes.get("alpha")?.primary).toBe("#1D4ED8");
+      expect(themes.get("beta")?.primary).toBe("#047857"); // palette index 2
+      expect(themes.get("gamma")?.primary).toBe("#6D28D9"); // palette index 3
+    });
+
+    it("falls back to the index entry once every palette color is claimed", () => {
+      const themes = buildPartyThemes([
+        group("Solo"), // automatic at index 0
+        group("P1", "#5C0102"),
+        group("P2", "#1D4ED8"),
+        group("P3", "#047857"),
+        group("P4", "#6D28D9"),
+        group("P5", "#D97706"),
+      ]);
+      expect(themes.get("solo")?.primary).toBe("#5C0102"); // a shared color beats none
+    });
+
+    it("treats a malformed stored color as automatic", () => {
+      const themes = buildPartyThemes([group("Alpha", "not-a-color"), group("Beta")]);
+      expect(themes.get("alpha")?.primary).toBe("#5C0102"); // index 0
+      expect(themes.get("beta")?.primary).toBe("#1D4ED8"); // index 1
+    });
+
+    it("keeps the Independent slate gray and out of the palette race", () => {
+      const themes = buildPartyThemes([group("Independent"), group("Alpha")]);
+      expect(themes.get("independent")?.primary).toBe("#475569");
+      expect(themes.get("alpha")?.primary).toBe("#1D4ED8"); // index 1
+    });
   });
 });

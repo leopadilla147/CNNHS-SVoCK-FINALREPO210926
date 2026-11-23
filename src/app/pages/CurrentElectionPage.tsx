@@ -280,6 +280,58 @@ export function getPartyTheme(partyName: string, partyIndex: number, partyColor?
   return THEME_PALETTE[partyIndex % THEME_PALETTE.length];
 }
 
+/**
+ * 141b — resolves every party group's ballot theme in display order so an
+ * Automatic party never wears a color another slate already has.  Explicit
+ * picks (and the Independent gray) claim their hex first; each Automatic
+ * party then takes its index's palette entry unless it is claimed,
+ * advancing to the next free entry and wrapping once through the palette.
+ * With every entry claimed the scan wraps back to the party's own index
+ * entry — a shared color still beats no derived theme.
+ */
+export function buildPartyThemes(groups: CandidatePartyGroup[]): Map<string, PartyTheme> {
+  const themes = new Map<string, PartyTheme>();
+  const claimed = new Set<string>();
+  const claim = (theme: PartyTheme) => claimed.add(theme.primary);
+
+  // Pass 1 — Independent and explicit picks claim their colors first.
+  groups.forEach((group) => {
+    const key = group.name.toLowerCase();
+    if (group.name.trim().toLowerCase() === "independent") {
+      themes.set(key, INDEPENDENT_THEME);
+      claim(INDEPENDENT_THEME);
+      return;
+    }
+    // 141: the President's chosen color wins; a malformed value stays
+    // uncolored here and resolves through the automatic pass below.
+    const chosen = group.color ? buildPartyColorTheme(group.color) : null;
+    if (chosen) {
+      themes.set(key, chosen);
+      claim(chosen);
+    }
+  });
+
+  // Pass 2 — Automatic parties take the first unclaimed palette entry
+  // starting at their index slot.
+  groups.forEach((group, groupIndex) => {
+    const key = group.name.toLowerCase();
+    if (themes.has(key)) return;
+    let slot = groupIndex % THEME_PALETTE.length;
+    for (
+      let step = 0;
+      step < THEME_PALETTE.length && claimed.has(THEME_PALETTE[slot].primary);
+      step += 1
+    ) {
+      slot = (slot + 1) % THEME_PALETTE.length;
+    }
+    const theme = THEME_PALETTE[slot];
+    themes.set(key, theme);
+    claim(theme);
+  });
+
+  return themes;
+}
+
 export default function CurrentElectionPage() {
   const [election, setElection] = useState<PublicCurrentElection | null>(null);
   const [loading, setLoading] = useState(true);
@@ -315,6 +367,10 @@ export default function CurrentElectionPage() {
     () => (election ? groupCandidatesByParty(election.candidates) : []),
     [election],
   );
+
+  // 141b: resolved once per election so an Automatic party never shares a
+  // ballot color with another slate (see buildPartyThemes).
+  const partyThemes = useMemo(() => buildPartyThemes(partyGroups), [partyGroups]);
 
   const selectedParty =
     activeParty && partyGroups.some((g) => g.name === activeParty)
@@ -583,7 +639,7 @@ export default function CurrentElectionPage() {
                     >
                       {partyGroups.map((group, groupIndex) => {
                         const isSelected = selectedParty === group.name;
-                        const theme = getPartyTheme(group.name, groupIndex, group.color);
+                        const theme = partyThemes.get(group.name.toLowerCase()) ?? getPartyTheme(group.name, groupIndex, group.color);
                         const tabId = `tab-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                         const panelId = `panel-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                         return (
@@ -643,7 +699,7 @@ export default function CurrentElectionPage() {
                 <div>
                   {partyGroups.map((group, groupIndex) => {
                     const isSelected = selectedParty === group.name;
-                    const theme = getPartyTheme(group.name, groupIndex, group.color);
+                    const theme = partyThemes.get(group.name.toLowerCase()) ?? getPartyTheme(group.name, groupIndex, group.color);
                     const tabId = `tab-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                     const panelId = `panel-${group.name.toLowerCase().replace(/\s+/g, "-")}`;
                     return (

@@ -7,19 +7,24 @@ import {
   EyeOff,
   GraduationCap,
   Lock,
+  MailCheck,
   UserCheck,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useApp } from "../context/AppContext";
 import { isSupabaseConfigured } from "../lib/supabase";
 import {
+  checkEmailRegistration,
   checkLrnRegistration,
   getMasterlistRecord,
   matchesMasterlistRecord,
   registerStudentDirect,
+  sendRegistrationEmailCode,
+  verifyRegistrationEmail,
   type MasterlistMatchRecord,
 } from "../lib/supabaseData";
 import { useConfirm } from "../lib/useConfirm";
+import { checkEmailDomainDeliverable } from "../lib/emailDomain";
 import {
   MONTH_NAMES,
   birthYearOptions,
@@ -34,6 +39,17 @@ import cnnhsLogo from "../assets/CNNHS_Logo1.png";
 const GRADE_LEVELS = ["Grade 7", "Grade 8", "Grade 9", "Grade 10", "Grade 11", "Grade 12"];
 const GENDERS = ["Male", "Female"];
 
+// Email shape gate — shared by the submit validation and the verification
+// send button (the edge function re-checks it server-side).
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Registration email verification (migration 142): after a code is emailed
+// the visitor must verify the address before the registration can be
+// submitted.  The server enforces this for real — a BEFORE INSERT trigger
+// consumes a verified code row on every anon students insert — so the flag
+// here is only the UI half of the gate.
+const RESEND_COOLDOWN_SECONDS = 120;
+
 // LRN-first flow (REG-LRN-01): the LRN is the first field and is checked
 // against the system as soon as 12 digits are typed.
 //   approved       -> block: already registered, go to login
@@ -41,6 +57,18 @@ const GENDERS = ["Male", "Female"];
 //   inMasterlist   -> allowed, but details must match the masterlist exactly
 //   notFound       -> allowed: registers as pending for SSLG Adviser review
 type LrnStatus = "idle" | "checking" | "approved" | "pendingReview" | "inMasterlist" | "notFound" | "error";
+
+// Email-domain deliverability (instant half of the 142 OTP proof): once the
+// address is well-formed, its domain's MX/A records are looked up over
+// DNS-over-HTTPS.  "bad" blocks the code send and the submit; "unknown"
+// (offline / blocked resolver) never blocks — the OTP remains the real gate.
+type EmailDomainStatus = "idle" | "checking" | "ok" | "bad" | "unknown";
+
+// Live "already registered?" check (143) — the email sibling of the LRN
+// check above.  "registered" blocks the code send and the submit; any
+// other verdict stays silent (the Send-click 409 + insert constraint are
+// the enforcement layers).
+type EmailRegisteredStatus = "idle" | "checking" | "registered" | "free" | "error";
 
 interface InputFieldProps {
   label: string;
@@ -238,6 +266,18 @@ export default function RegisterPage() {
   const [lrnStatus, setLrnStatus] = useState<LrnStatus>("idle");
   const [masterRecord, setMasterRecord] = useState<MasterlistMatchRecord | null>(null);
   const [mismatch, setMismatch] = useState(false);
+
+  // Email verification (142): the code is bound to the exact address it was
+  // sent to; editing the email resets the whole verification.
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [codeSentTo, setCodeSentTo] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [sendingCode, setSendingCode] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [codeError, setCodeError] = useState("");
+  const [resendIn, setResendIn] = useState(0);
+  const [domainStatus, setDomainStatus] = useState<EmailDomainStatus>("idle");
+  const [emailRegisteredStatus, setEmailRegisteredStatus] = useState<EmailRegisteredStatus>("idle");
   const submitConfirm = useConfirm({
     title: "Submit Registration?",
     description: "Are you sure you want to register with the provided information?",
@@ -259,6 +299,126 @@ export default function RegisterPage() {
     setForm((f) => ({ ...f, [field]: v }));
     setErrors((e) => ({ ...e, [field]: "" }));
     setMismatch(false);
+    if (field === "email") {
+      // The verification is bound to the exact address it was sent to — a
+      // new address needs a new code.
+      setEmailVerified(false);
+      setEmailCode("");
+      setCodeSentTo("");
+      setCodeError("");
+    }
+  };
+
+  // Resend countdown: a chained 1s timeout keeps the label ticking without
+  // stacking intervals when the effect re-runs.
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+
+  // Sequence guard: only the newest domain check may update state, so a slow
+  // DNS answer can never overwrite the verdict of a newer address (same
+  // pattern as the LRN check below).
+  const emailDomainSeq = useRef(0);
+
+  const runDomainCheck = useCallback(async (email: string) => {
+    const seq = ++emailDomainSeq.current;
+    setDomainStatus("checking");
+    try {
+      const verdict = await checkEmailDomainDeliverable(email);
+      if (emailDomainSeq.current !== seq) return;
+      setDomainStatus(verdict === true ? "ok" : verdict === false ? "bad" : "unknown");
+    } catch {
+      if (emailDomainSeq.current !== seq) return;
+      setDomainStatus("unknown");
+    }
+  }, []);
+
+  // Domain pre-check: 600ms after the address becomes well-formed (the
+  // debounce restarts on every keystroke).  The verdict only ever BLOCKS
+  // when it is definitively "bad" — an offline or blocked resolver yields
+  // "unknown" and the emailed OTP stays the real mailbox proof.
+  useEffect(() => {
+    const email = form.email.trim();
+    if (!EMAIL_PATTERN.test(email)) {
+      emailDomainSeq.current++;
+      setDomainStatus("idle");
+      return;
+    }
+    const timer = setTimeout(() => {
+      void runDomainCheck(email);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [form.email, runDomainCheck]);
+
+  // Sequence guard for the registered-email check (same pattern as above).
+  const emailRegSeq = useRef(0);
+
+  const runEmailRegistrationCheck = useCallback(async (email: string) => {
+    const seq = ++emailRegSeq.current;
+    setEmailRegisteredStatus("checking");
+    try {
+      const check = await checkEmailRegistration(email);
+      if (emailRegSeq.current !== seq) return;
+      setEmailRegisteredStatus(check.inStudents || check.inStaff ? "registered" : "free");
+    } catch {
+      if (emailRegSeq.current !== seq) return;
+      // RPC missing or a network hiccup — stay silent; the Send-click 409
+      // and the insert constraint are the real gates.
+      setEmailRegisteredStatus("error");
+    }
+  }, []);
+
+  // Live "already registered?" check: same 600ms debounce as the domain
+  // check, so one pause in typing resolves both.  Only runs when Supabase
+  // is configured (it is a database lookup, unlike the DNS check).
+  useEffect(() => {
+    const email = form.email.trim();
+    if (!EMAIL_PATTERN.test(email) || !isSupabaseConfigured) {
+      emailRegSeq.current++;
+      setEmailRegisteredStatus("idle");
+      return;
+    }
+    const timer = setTimeout(() => {
+      void runEmailRegistrationCheck(email);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [form.email, runEmailRegistrationCheck]);
+
+  const handleSendCode = async () => {
+    const email = form.email.trim();
+    if (!EMAIL_PATTERN.test(email) || sendingCode || resendIn > 0 || domainStatus === "bad" || emailRegisteredStatus === "registered") return;
+    setSendingCode(true);
+    setCodeError("");
+    try {
+      await sendRegistrationEmailCode(email);
+      setCodeSentTo(email);
+      setEmailCode("");
+      setEmailVerified(false);
+      setResendIn(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : "Unable to send the verification code.");
+    } finally {
+      setSendingCode(false);
+    }
+  };
+
+  const handleVerifyCode = async () => {
+    const email = form.email.trim();
+    const code = emailCode.trim();
+    if (!code || verifyingCode || !codeSentTo) return;
+    setVerifyingCode(true);
+    setCodeError("");
+    try {
+      await verifyRegistrationEmail(email, code);
+      setEmailVerified(true);
+      setErrors((e) => ({ ...e, email: "" }));
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : "Invalid or expired verification code.");
+    } finally {
+      setVerifyingCode(false);
+    }
   };
 
   /**
@@ -352,10 +512,20 @@ export default function RegisterPage() {
     }
     if (!form.email.trim()) {
       newErrors.email = "Email is required.";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+    } else if (!EMAIL_PATTERN.test(form.email)) {
       newErrors.email = "Please enter a valid email address.";
     } else if (students.some((s) => s.email === form.email)) {
       newErrors.email = "This email is already registered.";
+    } else if (domainStatus === "bad") {
+      // Definitive DNS verdict: the domain has no mail capability at all.
+      newErrors.email = "This email domain cannot receive mail — check the address for typos.";
+    } else if (emailRegisteredStatus === "registered") {
+      // Live 143 verdict — same message the Send-click 409 would give.
+      newErrors.email = "This email is already registered. Please log in instead or use a different email.";
+    } else if (!emailVerified) {
+      // The server enforces this too (142 insert trigger) — this message
+      // just saves the round trip and points at the verification controls.
+      newErrors.email = "Please verify this email address with the code we sent before submitting.";
     }
     if (!form.password) {
       newErrors.password = "Password is required.";
@@ -509,6 +679,9 @@ export default function RegisterPage() {
 
   const lrnBlocked = lrnStatus === "approved" || lrnStatus === "pendingReview";
 
+  const emailValid = EMAIL_PATTERN.test(form.email.trim());
+  const cooldownLabel = `${Math.floor(resendIn / 60)}:${String(resendIn % 60).padStart(2, "0")}`;
+
   // The masterlist is authoritative on the middle name: no middle name on
   // record means the learner has none, so the input is locked.  Everyone
   // else (not in masterlist / still checking / errored) keeps a free field.
@@ -615,7 +788,7 @@ export default function RegisterPage() {
                   <span>IMPORTANT INSTRUCTION</span>
                 </div>
                 <p className="text-amber-950 text-sm sm:text-[15px] leading-relaxed">
-                  <strong className="font-bold text-[#5C0102]">Enter your LRN first</strong>. The system will automatically check it as you type. If your LRN is in the Student Masterlist, your <strong className="font-bold text-gray-950">name, grade level, gender, and birthdate</strong> must match the records exactly for automatic approval. <strong className="font-bold text-[#5C0102]">Any mismatch will prevent automatic approval</strong>. If your LRN is not yet in the system or Student Masterlist, your registration will remain <strong className="font-bold text-amber-900">pending SSLG Adviser verification</strong>. For security purposes, the system will not disclose which personal detail does not match.
+                  <strong className="font-bold text-[#5C0102]">Enter your LRN first</strong>. The system will automatically check it as you type. If your LRN is in the Student Masterlist, your <strong className="font-bold text-gray-950">name, grade level, gender, and birthdate</strong> must match the records exactly for automatic approval. <strong className="font-bold text-[#5C0102]">Any mismatch will prevent automatic approval</strong>. If your LRN is not yet in the system or Student Masterlist, your registration will remain <strong className="font-bold text-amber-900">pending SSLG Adviser verification</strong>. You must also <strong className="font-bold text-[#5C0102]">verify your email address</strong> — we will send a one-time code, and registration cannot be submitted until it is verified. For security purposes, the system will not disclose which personal detail does not match.
                 </p>
               </div>
             </div>
@@ -791,15 +964,121 @@ export default function RegisterPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
-                  <InputField
-                    label="Email Address"
-                    field="email"
-                    type="email"
-                    placeholder="your.email@example.com"
-                    value={form.email}
-                    onChange={update}
-                    error={errors.email}
-                  />
+                  {/* Email verification (142): a code is emailed to this
+                      address and must be verified before submitting. */}
+                  <div className="space-y-2">
+                    <InputField
+                      label="Email Address"
+                      field="email"
+                      type="email"
+                      placeholder="your.email@example.com"
+                      hint={
+                        emailVerified
+                          ? undefined
+                          : codeSentTo
+                            ? "Enter the code we emailed you below"
+                            : "We'll email a one-time verification code to this address"
+                      }
+                      value={form.email}
+                      onChange={update}
+                      error={errors.email}
+                    />
+                    {/* Domain deliverability verdict (lib/emailDomain) —
+                        "unknown"/idle stay silent: the OTP is the real gate. */}
+                    {domainStatus === "checking" && (
+                      <p className="text-xs text-gray-500 flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-3 border-2 border-gray-300 border-t-gray-500 rounded-full animate-spin shrink-0" />
+                        Checking that this email domain can receive mail...
+                      </p>
+                    )}
+                    {domainStatus === "bad" && (
+                      <p className="text-xs text-red-600 font-semibold flex items-start gap-1">
+                        <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                        This email domain cannot receive mail — check for typos (e.g. "gmail.com", not "gmial.com").
+                      </p>
+                    )}
+                    {domainStatus === "ok" && (
+                      <p className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
+                        <CheckCircle size={13} className="shrink-0" />
+                        This email domain can receive mail.
+                      </p>
+                    )}
+                    {/* Live "already registered?" verdict (143) — free/error
+                        stay silent: the Send-click 409 is the next layer. */}
+                    {emailRegisteredStatus === "checking" && (
+                      <p className="text-xs text-gray-500 flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-3 border-2 border-gray-300 border-t-gray-500 rounded-full animate-spin shrink-0" />
+                        Checking that this email is not yet registered...
+                      </p>
+                    )}
+                    {emailRegisteredStatus === "registered" && (
+                      <p className="text-xs text-red-600 font-semibold flex items-start gap-1">
+                        <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                        <span>
+                          This email is already registered. Please{" "}
+                          <Link to="/login" className="underline hover:text-red-800">log in instead</Link>{" "}
+                          or use a different email.
+                        </span>
+                      </p>
+                    )}
+                    {emailVerified ? (
+                      <div className="flex items-start gap-2.5 bg-gradient-to-b from-emerald-50 to-emerald-100/40 border border-emerald-200/90 border-b-[3px] border-b-emerald-300 rounded-xl p-3 text-xs text-emerald-800 shadow-[0_2px_6px_rgba(16,185,129,0.06),inset_0_1px_0_rgba(255,255,255,0.8)]">
+                        <MailCheck size={16} className="mt-0.5 shrink-0 text-emerald-600" />
+                        <span className="leading-relaxed">
+                          <strong className="font-bold">Email verified.</strong> This address is ready for registration.
+                        </span>
+                      </div>
+                    ) : isSupabaseConfigured ? (
+                      <div className="rounded-xl border border-gray-200/90 bg-gray-50/60 p-3 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]">
+                        <button
+                          type="button"
+                          onClick={handleSendCode}
+                          disabled={!emailValid || sendingCode || resendIn > 0 || domainStatus === "bad" || emailRegisteredStatus === "registered"}
+                          className="w-full py-2 rounded-lg text-xs font-bold text-gray-700 bg-white border border-gray-300 border-b-[2.5px] border-b-gray-400 transition-all duration-150 hover:bg-gray-50 active:translate-y-[1px] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:translate-y-0 cursor-pointer"
+                        >
+                          {sendingCode
+                            ? "Sending Code..."
+                            : resendIn > 0
+                              ? `Resend Code (${cooldownLabel})`
+                              : codeSentTo
+                                ? "Resend Code"
+                                : "Send Verification Code"}
+                        </button>
+                        {codeSentTo && (
+                          <>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={emailCode}
+                                onChange={(e) => setEmailCode(e.target.value.toUpperCase())}
+                                placeholder="Enter the code from your email"
+                                maxLength={8}
+                                aria-label="Email verification code"
+                                className="min-w-0 flex-1 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold tracking-[0.2em] uppercase outline-none border border-gray-200/90 border-b-[2.5px] border-b-gray-300 bg-white text-gray-900 placeholder:text-gray-400 placeholder:tracking-normal placeholder:font-medium focus:border-[#5C0102] focus:border-b-[#5C0102] focus:ring-4 focus:ring-[#5C0102]/10"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleVerifyCode}
+                                disabled={!emailCode.trim() || verifyingCode}
+                                className="shrink-0 px-4 py-2 rounded-lg text-xs font-bold text-white transition-all duration-150 hover:brightness-105 active:translate-y-[1px] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:translate-y-0 shadow-[0_2px_6px_rgba(92,1,2,0.25),inset_0_1px_0_rgba(255,255,255,0.25)] border-b-[2.5px] border-b-[#380001] cursor-pointer"
+                                style={{ background: "linear-gradient(135deg, #5C0102 0%, #7A0103 100%)" }}
+                              >
+                                {verifyingCode ? "Verifying..." : "Verify"}
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-gray-500 font-medium leading-relaxed">
+                              Code sent to <strong className="text-gray-700">{codeSentTo}</strong> — valid for 15 minutes. Check your spam folder too.
+                            </p>
+                          </>
+                        )}
+                        {codeError && (
+                          <p className="text-xs text-red-600 font-semibold flex items-center gap-1">
+                            <AlertCircle size={13} className="shrink-0" /> {codeError}
+                          </p>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
 
                   <div>
                     <label className="block text-xs sm:text-[13px] font-bold text-gray-800 tracking-wide mb-1.5">

@@ -107,7 +107,12 @@ export function DashboardSidebar() {
         toast.error(error.message || "Failed to inject the seed data.");
         return;
       }
-      const result = (data ?? {}) as { new_parties?: number; new_candidates?: number };
+      const result = (data ?? {}) as {
+        new_parties?: number;
+        new_candidates?: number;
+        // 142: {party name: hex} for the injected parties' ballot colors.
+        party_colors?: Record<string, string | null>;
+      };
       // Auto-refresh: the RPC just wrote rows server-side, so re-pull every
       // list from Supabase — Parties/Candidates pages show the injected rows
       // at once instead of after a manual page reload.  Best-effort: the
@@ -118,8 +123,17 @@ export function DashboardSidebar() {
       } catch {
         // ignore — the seed data is committed and will appear on next load.
       }
+      // 142: the RPC reports the ballot colors it wrote alongside the counts
+      // — surface that so the commissioner can see the injection carries the
+      // same colors the AZ seed writes.  An older RPC (142 not yet applied)
+      // returns no party_colors, so the toast stays as it was.
+      const coloredParties = result.party_colors
+        ? Object.values(result.party_colors).filter(Boolean).length
+        : 0;
       toast.success(
-        `Seed data injected: ${result.new_parties ?? 3} parties and ${result.new_candidates ?? 46} candidates added to the active election period.`,
+        `Seed data injected: ${result.new_parties ?? 3} parties` +
+          (coloredParties > 0 ? " (with ballot colors)" : "") +
+          ` and ${result.new_candidates ?? 46} candidates added to the active election period.`,
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to inject the seed data.");

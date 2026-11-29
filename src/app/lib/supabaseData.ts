@@ -246,6 +246,9 @@ export interface MasterlistMatchRecord {
   birthdate: string;
   grade_level: string;
   gender: string | null;
+  /** 145: SECTION column (036) — when non-blank it prefills and locks the
+   *  registration form's Section input and joins the exact-match rule. */
+  section: string | null;
 }
 
 /**
@@ -254,13 +257,14 @@ export interface MasterlistMatchRecord {
  * enforce the locked MASTER-02 rule: when the LRN is in the masterlist, the
  * typed details must match it exactly — any mismatch blocks registration.
  * The middle_name column (036) also tells the form whether the Middle Name
- * input should be offered at all.
+ * input should be offered at all; the section column (145) tells it whether
+ * the Section input should be prefilled and locked.
  */
 export async function getMasterlistRecord(lrn: string): Promise<MasterlistMatchRecord | null> {
   const client = requireSupabase();
   const { data, error } = await client
     .from("student_masterlist")
-    .select("id, first_name, middle_name, last_name, birthdate, grade_level, gender")
+    .select("id, first_name, middle_name, last_name, birthdate, grade_level, gender, section")
     .eq("lrn", lrn.trim())
     .eq("enrollment_status", "enrolled")
     .maybeSingle();
@@ -271,12 +275,15 @@ export async function getMasterlistRecord(lrn: string): Promise<MasterlistMatchR
 /**
  * The locked MASTER-02 rule: a registration whose LRN exists in the
  * masterlist must match the record EXACTLY — first name, last name,
- * birthdate, grade level, and gender (LRN is the lookup key).  Single source
- * of truth for the comparison, shared by the RegisterPage pre-check and
+ * birthdate, grade level, and gender (LRN is the lookup key).  Section
+ * (145) joins the rule ONLY when the masterlist record actually holds
+ * one — a blank SECTION on the sheet must never block a registration
+ * whose other details are exact.  Single source of truth for the
+ * comparison, shared by the RegisterPage pre-check and
  * registerStudentDirect.
  */
 export function matchesMasterlistRecord(
-  input: { firstName: string; lastName: string; birthdate: string; gradeLevel: string; gender: string },
+  input: { firstName: string; lastName: string; birthdate: string; gradeLevel: string; gender: string; section: string },
   master: MasterlistMatchRecord,
 ): boolean {
   return ![
@@ -285,6 +292,10 @@ export function matchesMasterlistRecord(
     toDate(master.birthdate) !== input.birthdate,
     normalize(master.grade_level) !== normalize(input.gradeLevel),
     normalize(master.gender) !== normalize(input.gender),
+    // 145: conditional so a masterlist row without a section never fails.
+    ...(master.section?.trim()
+      ? [normalize(master.section) !== normalize(input.section)]
+      : []),
   ].some(Boolean);
 }
 
@@ -302,6 +313,10 @@ export async function registerStudentDirect(input: {
   lastName: string;
   gradeLevel: string;
   gender: string;
+  /** 145: required at registration.  When the masterlist holds a section
+   *  for the LRN, that value is authoritative (the form prefills and locks
+   *  it) and is stored verbatim instead. */
+  section: string;
   birthdate: string;
   lrn: string;
   email: string;
@@ -321,7 +336,7 @@ export async function registerStudentDirect(input: {
 
   const { data: master, error: masterError } = await client
     .from("student_masterlist")
-    .select("id, first_name, middle_name, last_name, birthdate, grade_level, gender")
+    .select("id, first_name, middle_name, last_name, birthdate, grade_level, gender, section")
     .eq("lrn", lrn)
     .eq("enrollment_status", "enrolled")
     .maybeSingle();
@@ -349,6 +364,7 @@ export async function registerStudentDirect(input: {
         birthdate: input.birthdate,
         gradeLevel: input.gradeLevel,
         gender: input.gender,
+        section: input.section,
       },
       master,
     )) {
@@ -368,6 +384,11 @@ export async function registerStudentDirect(input: {
     masterlistId = null;
   }
 
+  // 145: the masterlist's section is authoritative when it has one (the
+  // form prefilled and locked it); otherwise the required typed value is
+  // stored as-is.  Trimmed; NULL only if both sources came up empty.
+  const storedSection = master?.section?.trim() || input.section.trim();
+
   // v1.1 (036) trimmed students: verification_status / mismatch_count /
   // reviewed_at / must_change_password / session_version were DROPPED, so
   // they must NOT appear in the insert (PGRST204 column-not-found -> 400).
@@ -384,6 +405,7 @@ export async function registerStudentDirect(input: {
       last_name: lastName,
       grade_level: input.gradeLevel,
       gender: input.gender,
+      section: storedSection || null,
       birthdate: input.birthdate,
       lrn,
       email: input.email,
@@ -407,6 +429,7 @@ export async function registerStudentDirect(input: {
     lastName,
     gradeLevel: input.gradeLevel,
     gender: input.gender,
+    section: storedSection || undefined,
     birthdate: input.birthdate,
     lrn,
     email: input.email,
@@ -711,6 +734,10 @@ export function buildStudentSyncPayload(student: Student) {
     email: student.email,
     status: student.status,
     ...(student.verificationStatus ? { verification: student.verificationStatus } : {}),
+    // 145: same guarded pattern as verification — a state row that never
+    // carried a section (legacy client copy) must not blank out the DB
+    // value the registration / backfill already persisted.
+    ...(student.section !== undefined ? { section: student.section } : {}),
   };
 }
 
@@ -1014,6 +1041,8 @@ function mapStudent(row: any): Student {
     lastName: row.last_name,
     gradeLevel: row.grade_level,
     gender: row.gender,
+    // 145: the learner's class section (blank on legacy rows).
+    section: row.section || undefined,
     birthdate: toDate(row.birthdate),
     lrn: row.lrn,
     status: row.status,
@@ -1037,6 +1066,8 @@ function mapMasterlistEntry(row: any): StudentMasterlistEntry {
     lastName: row.last_name,
     birthdate: toDate(row.birthdate),
     gradeLevel: row.grade_level,
+    // 145: SECTION column of the uploaded sheet (036).
+    section: row.section || undefined,
     gender: row.gender || undefined,
     schoolYear: row.school_year,
     enrollmentStatus: row.enrollment_status,
@@ -1137,6 +1168,11 @@ function mapCandidate(row: any): Candidate {
     rejectionReason: row.rejection_reason || undefined,
     rejectionDetails: row.rejection_details || undefined,
     rejectionTier: row.rejection_tier || undefined,
+    // 144 — the student's withdrawal record (Title/Description/when/stage).
+    withdrawalReason: row.withdrawal_reason || undefined,
+    withdrawalDetails: row.withdrawal_details || undefined,
+    withdrawnAt: row.withdrawn_at || undefined,
+    withdrawnStage: row.withdrawn_stage || undefined,
     status: row.status,
     submittedAt: toDate(row.submitted_at),
     votes: row.votes?.length || 0,
@@ -1428,6 +1464,30 @@ export async function submitCandidacyRpc(payload: {
 }): Promise<any> {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase.rpc("submit_candidacy_rpc", payload);
+  if (error) {
+    const msg = [error.message, error.details, error.hint].filter(Boolean).join(" | ");
+    throw new Error(msg);
+  }
+  return data;
+}
+
+/**
+ * 144 — the student withdraws their own submitted/approved candidacy for the
+ * live period, stating a reason (Title + Description; the RPC junk-guards and
+ * caps both server-side).  Withdrawal is final for the period: the status
+ * leaves 'approved', which drops the candidate from every tally, ballot and
+ * snapshot automatically, and the finality triggers refuse any new
+ * application or resurrection of the withdrawn row.
+ */
+export async function withdrawCandidacyRpc(
+  p_reason_title: string,
+  p_reason_details: string
+): Promise<any> {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { data, error } = await supabase.rpc("withdraw_candidacy_rpc", {
+    p_reason_title,
+    p_reason_details,
+  });
   if (error) {
     const msg = [error.message, error.details, error.hint].filter(Boolean).join(" | ");
     throw new Error(msg);
@@ -2268,6 +2328,24 @@ export interface PastElectionPositionResult {
   tieBreakNote?: string;
 }
 
+/**
+ * 144 — a candidate who withdrew their own candidacy after the roster was
+ * final, frozen into the public snapshot.  The snapshot stores ONLY the
+ * reason Title (withdrawal_reason) — the Description never enters a public
+ * table, which is why published results can show nothing more.
+ */
+export interface PastWithdrawnCandidate {
+  position: string;
+  name: string;
+  gradeLevel?: string;
+  partyName?: string;
+  picture?: string;
+  /** The withdrawal reason Title — the only reason text that is public. */
+  reasonTitle: string;
+  withdrawnAt?: string;
+  withdrawnStage?: string;
+}
+
 export interface PastElectionResults {
   election: {
     id: string;
@@ -2294,6 +2372,10 @@ export interface PastElectionResults {
     totalBallots: number;
   };
   positions: PastElectionPositionResult[];
+  /** 144 — the roster-final withdrawers (never inside `positions`, which
+   *  carries approved candidates only).  Published results show them with
+   *  the reason Title alone. */
+  withdrawnCandidates: PastWithdrawnCandidate[];
 }
 
 export function mapPastElectionSummary(row: any): PastElectionSummary {
@@ -2351,6 +2433,19 @@ export function mapPastElectionResults(payload: any): PastElectionResults {
       votesCast: Number(position.votesCast ?? 0),
       abstentions: Number(position.abstentions ?? 0),
       candidates: (position.candidates || []).map(mapPastElectionCandidate),
+    })),
+    // 144 — the frozen withdrawers, reason Title only.  An un-migrated
+    // database (no snapshot table / no key in the payload) degrades to an
+    // empty list, never an error.
+    withdrawnCandidates: (payload.withdrawnCandidates || []).map((row: any) => ({
+      position: row.position || "",
+      name: row.name || "",
+      gradeLevel: row.gradeLevel || undefined,
+      partyName: row.partyName || undefined,
+      picture: row.picture || undefined,
+      reasonTitle: row.reasonTitle || "",
+      withdrawnAt: row.withdrawnAt || undefined,
+      withdrawnStage: row.withdrawnStage || undefined,
     })),
   };
 }

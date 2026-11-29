@@ -5,7 +5,7 @@ import { useApp, Candidate } from "../../context/AppContext";
 import { EAFPreviewDocument } from "../../components/EAFPreviewDocument";
 import { PartyColorField } from "../../components/PartyColorPicker";
 import StudentOfficialResults from "../../components/StudentOfficialResults";
-import { type PastElectionResults, reapplyPartyCandidacyRpc, submitCandidacyRpc, uploadCandidateImage, fetchCandidateGate, fetchEafSignatoriesRpc, getPastElectionResults } from "../../lib/supabaseData";
+import { type PastElectionResults, reapplyPartyCandidacyRpc, submitCandidacyRpc, uploadCandidateImage, fetchCandidateGate, fetchEafSignatoriesRpc, getPastElectionResults, withdrawCandidacyRpc } from "../../lib/supabaseData";
 import { isSupabaseConfigured, supabase } from "../../lib/supabase";
 import { useConfirm } from "../../lib/useConfirm";
 import { escapeHtml } from "../../lib/escapeHtml";
@@ -477,6 +477,19 @@ export default function StudentApplyCandidacy() {
   // wipe the choice by omission — and a parties read that soft-failed (and
   // therefore resolved to "") stays harmless for the same reason.
   const [originalPartyColor, setOriginalPartyColor] = useState("");
+
+  // 144 — the student's own withdrawal of a submitted/approved candidacy.
+  // The reason fields are validated with the SAME junk guard as the EAF and
+  // Introductory answers (meaningfulTextError): an answer of only punctuation
+  // and spaces carries no words.  The dialog is two-step — the reason first,
+  // then an explicit "this is final" confirmation before the RPC fires.
+  const [withdrawDialogOpen, setWithdrawDialogOpen] = useState(false);
+  const [withdrawStep, setWithdrawStep] = useState<"reason" | "confirm">("reason");
+  const [withdrawTitle, setWithdrawTitle] = useState("");
+  const [withdrawDetails, setWithdrawDetails] = useState("");
+  const [withdrawErrors, setWithdrawErrors] = useState<{ title?: string; details?: string }>({});
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
 
   const [provinces, setProvinces] = useState<Province[]>([]);
   const [cities, setCities] = useState<City[]>([]);
@@ -1535,6 +1548,8 @@ export default function StudentApplyCandidacy() {
     if (status === "approved") return "bg-green-100 text-green-700";
     if (status === "rejected") return "bg-red-100 text-red-700";
     if (status === "ongoingSubmission") return "bg-blue-100 text-blue-700";
+    // 144: a withdrawn candidacy is settled history, not an error — neutral gray.
+    if (status === "withdrawn") return "bg-gray-100 text-gray-600";
     return "bg-amber-100 text-amber-700";
   };
 
@@ -1796,6 +1811,64 @@ export default function StudentApplyCandidacy() {
   };
 
   /**
+   * 144 — withdraw this candidacy.  The dialog collects a reason Title +
+   * Description, junk-guarded with the same handler as the EAF essays;
+   * withdraw_candidacy_rpc re-validates server-side, flips the row to
+   * 'withdrawn' (which drops it from every tally/ballot automatically) and
+   * notifies the Chief + Screening commissioners.  Withdrawal is final for
+   * the period — the finality triggers refuse any later re-application.
+   */
+  const openWithdrawDialog = () => {
+    setWithdrawTitle("");
+    setWithdrawDetails("");
+    setWithdrawErrors({});
+    setWithdrawError(null);
+    setWithdrawStep("reason");
+    setWithdrawDialogOpen(true);
+  };
+
+  const validateWithdrawReason = () => {
+    const titleError = meaningfulTextError(withdrawTitle, "Reason title");
+    const detailsError = meaningfulTextError(withdrawDetails, "Reason description");
+    setWithdrawErrors({
+      title: titleError ?? undefined,
+      details: detailsError ?? undefined,
+    });
+    return !titleError && !detailsError;
+  };
+
+  const handleWithdraw = async () => {
+    if (!existing) return;
+    setWithdrawing(true);
+    setWithdrawError(null);
+    try {
+      const updated = await withdrawCandidacyRpc(withdrawTitle.trim(), withdrawDetails.trim());
+      setCandidates(
+        candidates.map((c) =>
+          c.id === existing.id
+            ? {
+                ...c,
+                status: "withdrawn" as const,
+                withdrawalReason: updated?.withdrawal_reason ?? withdrawTitle.trim(),
+                withdrawalDetails: updated?.withdrawal_details ?? withdrawDetails.trim(),
+                withdrawnAt: updated?.withdrawn_at ?? new Date().toISOString(),
+                withdrawnStage: updated?.withdrawn_stage ?? undefined,
+              }
+            : c
+        )
+      );
+      setWithdrawDialogOpen(false);
+      setWithdrawStep("reason");
+    } catch (err) {
+      setWithdrawError(
+        err instanceof Error ? err.message : "Could not withdraw your candidacy. Please try again."
+      );
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  /**
    * The Rules Discussion Meeting announcement, and nothing else.
    *
    * Only an APPROVED candidate may see the meeting date — a student who never
@@ -1972,13 +2045,50 @@ export default function StudentApplyCandidacy() {
   // flow: clicking "Revise and Resubmit" set editingExisting, but a rejected
   // row re-rendered THIS screen, so the wizard never opened.
   if (existing && existing.status !== "ongoingSubmission" && !editingExisting) {
+    const isWithdrawn = existing.status === "withdrawn";
     const isRejected = existing.status === "rejected";
     const isLowTier = isRejected && existing.rejectionTier === "low";
     const isHighTier = isRejected && existing.rejectionTier === "high";
     return (
       <div className={`p-6 md:p-8 ${showOfficialResults ? "max-w-5xl" : "max-w-4xl"} mx-auto`}>
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
-          {isRejected ? (
+          {isWithdrawn ? (
+            <>
+              <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-gray-100">
+                <XCircle size={28} className="text-gray-500" />
+              </div>
+              <h2 className="text-gray-900 mb-2">Candidacy Withdrawn</h2>
+              <p className="text-gray-500 text-sm mb-4">
+                You have withdrawn your candidacy for this election.
+              </p>
+              <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium ${statusClasses(existing.status)}`}>
+                Status: {statusLabel(existing.status)}
+              </div>
+              {existing.withdrawalReason && (
+                <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl p-4 text-left">
+                  <div className="text-xs font-medium text-gray-600 mb-1 uppercase tracking-wide">Reason</div>
+                  <div className="text-sm text-gray-800 font-medium">{existing.withdrawalReason}</div>
+                  {existing.withdrawalDetails && (
+                    <div className="mt-2 text-xs text-gray-600">{existing.withdrawalDetails}</div>
+                  )}
+                  {existing.withdrawnAt && (
+                    <div className="mt-2 text-xs text-gray-400">
+                      Withdrawn on {new Date(existing.withdrawnAt).toLocaleString()}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="mt-4 text-sm text-gray-500">
+                <p>Position: <strong>{existing.position}</strong></p>
+                <p>Party: <strong>{existing.partyAffiliation || "Independent"}</strong></p>
+              </div>
+              <div className="mt-4 p-4 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-600">
+                Withdrawal is final for this election period — you can no longer apply, revise, or
+                resubmit a candidacy. Please see the Screening and Validation Commissioner if you
+                believe this was done in error.
+              </div>
+            </>
+          ) : isRejected ? (
             <>
               <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-red-100">
                 <XCircle size={28} className="text-red-600" />
@@ -2052,12 +2162,117 @@ export default function StudentApplyCandidacy() {
               {/* Meeting date is approved-candidates-only: pending, rejected
                   and never-applied students must not see it at all. */}
               {existing.status === "approved" && meetingAnnouncement()}
+              {/* 144 — withdraw while the period is live (Stage 1 up to the
+                  Publish & Proclaim step of Stage 5).  The RPC refuses once
+                  results are published or winners proclaimed; hiding the
+                  button is the friendly version of that same gate. */}
+              {(existing.status === "pending" || existing.status === "approved") &&
+                !showOfficialResults && (
+                  <button
+                    onClick={openWithdrawDialog}
+                    disabled={withdrawing}
+                    className="mt-5 px-6 py-2.5 rounded-xl text-sm font-medium border border-red-200 text-red-700 bg-red-50 hover:bg-red-100 transition-all disabled:opacity-60 flex items-center gap-2 mx-auto"
+                  >
+                    <XCircle size={16} /> Withdraw Candidacy
+                  </button>
+                )}
             </>
           )}
         </div>
         {renderOfficialResults()}
         {generateEafConfirm.dialog}
         {finalSubmitConfirm.dialog}
+        {/* 144 — the withdrawal reason dialog: Title + Description validated
+            with the EAF junk guard, then an explicit final confirmation. */}
+        {withdrawDialogOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+            <div className="bg-white rounded-2xl shadow-xl border border-gray-100 w-full max-w-md p-6 text-left">
+              {withdrawStep === "reason" ? (
+                <>
+                  <h3 className="text-gray-900 text-lg font-semibold mb-1">Withdraw Candidacy</h3>
+                  <p className="text-gray-500 text-sm mb-4">
+                    Tell the Screening and Validation Commissioner why you are withdrawing your
+                    candidacy for <strong>{existing.position}</strong>. Both fields are required.
+                  </p>
+                  <label className="block mb-3">
+                    <span className="text-xs font-medium text-gray-700 uppercase tracking-wide">Reason Title</span>
+                    <input
+                      type="text"
+                      value={withdrawTitle}
+                      onChange={(e) => setWithdrawTitle(e.target.value)}
+                      placeholder="e.g. Personal reasons"
+                      className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-100"
+                    />
+                    {withdrawErrors.title && (
+                      <p className="text-xs text-red-500 mt-1 flex items-center gap-1">
+                        <AlertCircle size={12} /> {withdrawErrors.title}
+                      </p>
+                    )}
+                  </label>
+                  <label className="block mb-4">
+                    <span className="text-xs font-medium text-gray-700 uppercase tracking-wide">Description</span>
+                    <textarea
+                      value={withdrawDetails}
+                      onChange={(e) => setWithdrawDetails(e.target.value)}
+                      rows={4}
+                      placeholder="Explain your reason in your own words."
+                      className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-100 resize-none"
+                    />
+                    {withdrawErrors.details && (
+                      <p className="text-xs text-red-500 mt-1 flex items-center gap-1">
+                        <AlertCircle size={12} /> {withdrawErrors.details}
+                      </p>
+                    )}
+                  </label>
+                  {withdrawError && <p className="text-xs text-red-600 mb-3">{withdrawError}</p>}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      onClick={() => setWithdrawDialogOpen(false)}
+                      className="px-4 py-2 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-all"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (validateWithdrawReason()) setWithdrawStep("confirm");
+                      }}
+                      disabled={withdrawing}
+                      className="px-4 py-2 rounded-xl text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition-all disabled:opacity-60"
+                    >
+                      Continue
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h3 className="text-gray-900 text-lg font-semibold mb-1">Withdrawal is final</h3>
+                  <p className="text-gray-500 text-sm mb-4">
+                    Withdrawing removes you from this election permanently — you cannot apply,
+                    revise, or resubmit a candidacy for this election period afterward. Your reason
+                    will be shown to the Screening and Validation Commissioner.
+                  </p>
+                  {withdrawError && <p className="text-xs text-red-600 mb-3">{withdrawError}</p>}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      onClick={() => setWithdrawStep("reason")}
+                      disabled={withdrawing}
+                      className="px-4 py-2 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-all disabled:opacity-60"
+                    >
+                      Back
+                    </button>
+                    <button
+                      onClick={handleWithdraw}
+                      disabled={withdrawing}
+                      className="px-4 py-2 rounded-xl text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition-all disabled:opacity-60"
+                    >
+                      {withdrawing ? "Withdrawing..." : "Yes, withdraw my candidacy"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

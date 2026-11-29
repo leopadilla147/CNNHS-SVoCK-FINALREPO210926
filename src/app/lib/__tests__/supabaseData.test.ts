@@ -41,6 +41,18 @@ describe("buildStudentSyncPayload", () => {
       lrn: "123456789012",
     });
   });
+
+  it("includes section when the state row carries one (145)", () => {
+    const payload = buildStudentSyncPayload({ ...baseStudent, section: "Sampaguita" });
+    expect(payload.section).toBe("Sampaguita");
+  });
+
+  it("omits section when the state row never carried one (145)", () => {
+    // Must not blank out what the registration / 145 backfill persisted —
+    // a legacy client copy without the field leaves the DB value alone.
+    const payload = buildStudentSyncPayload(baseStudent);
+    expect("section" in payload).toBe(false);
+  });
 });
 
 describe("toDate", () => {

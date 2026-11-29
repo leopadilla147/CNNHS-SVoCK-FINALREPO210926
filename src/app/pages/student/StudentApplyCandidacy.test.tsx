@@ -14,6 +14,7 @@ const {
   mockUploadCandidateImage,
   mockFetchCandidateGate,
   mockFetchEafSignatoriesRpc,
+  mockWithdrawCandidacyRpc,
   mockConfirm,
 } = vi.hoisted(() => ({
   mockSubmitCandidacyRpc: vi.fn(),
@@ -21,6 +22,7 @@ const {
   mockUploadCandidateImage: vi.fn(),
   mockFetchCandidateGate: vi.fn(),
   mockFetchEafSignatoriesRpc: vi.fn(),
+  mockWithdrawCandidacyRpc: vi.fn(),
   mockConfirm: vi.fn(),
 }));
 
@@ -32,6 +34,9 @@ vi.mock("../../lib/supabaseData", () => ({
   uploadCandidateImage: mockUploadCandidateImage,
   fetchCandidateGate: mockFetchCandidateGate,
   fetchEafSignatoriesRpc: mockFetchEafSignatoriesRpc,
+  withdrawCandidacyRpc: mockWithdrawCandidacyRpc,
+  // Stage 5 official results read — quiet in these tests.
+  getPastElectionResults: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("../../lib/useConfirm", () => ({
@@ -48,7 +53,11 @@ vi.mock("../../context/AppContext", async () => {
     useApp: () => ({
       electionPeriod,
       candidates,
-      setCandidates: vi.fn(),
+      // Applies functional updates like the real context, so the withdrawal
+      // flow's optimistic row flip is observable in the re-render.
+      setCandidates: (next: any) => {
+        candidates = typeof next === "function" ? next(candidates) : next;
+      },
       currentUser: { id: STUDENT_ID, name: "Juan Dela Cruz", role: "student", email: "juan@student.cnnhs.edu" },
       students: [
         {
@@ -432,5 +441,100 @@ describe("StudentApplyCandidacy — answer textbox junk guard (dots and spaces)"
     fireEvent.click(screen.getByText("Next"));
     // Step 7's own instruction text — the chip label exists at every step.
     expect(await screen.findByText(/Review the summary of your information/)).toBeTruthy();
+  });
+});
+
+describe("StudentApplyCandidacy — candidacy withdrawal (144)", () => {
+  // A finalized candidacy — the row the Withdraw button attaches to.  Approved
+  // reads the same surface as pending; only the badge color differs.
+  function submittedRow(overrides: Partial<Candidate> = {}): Candidate {
+    return candidate({
+      status: "approved",
+      position: "President",
+      gradeLevel: "Grade 12",
+      ...overrides,
+    });
+  }
+
+  it("shows the Withdraw Candidacy button on the submitted card", () => {
+    candidates = [submittedRow()];
+    renderPage();
+
+    expect(screen.getByText("Application Already Submitted")).toBeTruthy();
+    expect(screen.getByText("Withdraw Candidacy")).toBeTruthy();
+  });
+
+  it("requires both reason fields with the EAF junk guard", () => {
+    candidates = [submittedRow()];
+    renderPage();
+    fireEvent.click(screen.getByText("Withdraw Candidacy"));
+
+    // Nothing typed at all: both fields are required.
+    fireEvent.click(screen.getByText("Continue"));
+    expect(screen.getByText("Reason title is required.")).toBeTruthy();
+    expect(screen.getByText("Reason description is required.")).toBeTruthy();
+
+    // Punctuation-and-spaces-only input is junk — the same guard the
+    // Introductory Profile answers use, with the same message.
+    fireEvent.change(screen.getByPlaceholderText("e.g. Personal reasons"), {
+      target: { value: ". . ." },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Explain your reason in your own words."), {
+      target: { value: ". . ." },
+    });
+    fireEvent.click(screen.getByText("Continue"));
+
+    expect(screen.getByText(/Reason title must contain actual words/i)).toBeTruthy();
+    expect(screen.getByText(/Reason description must contain actual words/i)).toBeTruthy();
+    // The junk answer never reached the final confirmation step.
+    expect(screen.queryByText("Withdrawal is final")).toBeNull();
+    expect(mockWithdrawCandidacyRpc).not.toHaveBeenCalled();
+  });
+
+  it("fires the RPC only after the explicit final confirmation and flips the row", async () => {
+    mockWithdrawCandidacyRpc.mockResolvedValue({
+      status: "withdrawn",
+      withdrawal_reason: "Personal reasons",
+      withdrawal_details: "A family matter came up.",
+      withdrawn_at: "2026-11-23T10:00:00+00:00",
+      withdrawn_stage: "campaign",
+    });
+    candidates = [submittedRow()];
+    renderPage();
+    fireEvent.click(screen.getByText("Withdraw Candidacy"));
+
+    fireEvent.change(screen.getByPlaceholderText("e.g. Personal reasons"), {
+      target: { value: "Personal reasons" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Explain your reason in your own words."), {
+      target: { value: "A family matter came up." },
+    });
+    fireEvent.click(screen.getByText("Continue"));
+
+    // The explicit final step states the consequence before anything fires.
+    expect(screen.getByText("Withdrawal is final")).toBeTruthy();
+    expect(mockWithdrawCandidacyRpc).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("Yes, withdraw my candidacy"));
+
+    expect(await screen.findByText("Candidacy Withdrawn")).toBeTruthy();
+    expect(mockWithdrawCandidacyRpc).toHaveBeenCalledWith("Personal reasons", "A family matter came up.");
+    // The withdrawn record echoes the student's own reason back to them.
+    expect(screen.getByText("Personal reasons")).toBeTruthy();
+    expect(screen.getByText("A family matter came up.")).toBeTruthy();
+  });
+
+  it("hides the withdraw button once the results are published", () => {
+    electionPeriod = {
+      ...emptyElectionPeriod,
+      id: PERIOD_ID,
+      lifecycleStage: "results",
+      resultsPublished: true,
+    };
+    candidates = [submittedRow()];
+    renderPage();
+
+    expect(screen.getByText("Application Already Submitted")).toBeTruthy();
+    expect(screen.queryByText("Withdraw Candidacy")).toBeNull();
   });
 });

@@ -3,10 +3,12 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  ChevronDown,
   Gavel,
   Loader2,
   ShieldAlert,
   Trophy,
+  UserMinus,
   Users,
   X,
 } from "lucide-react";
@@ -77,6 +79,24 @@ export interface DisqualifiedCandidateRow {
   sanctions?: string[];
   /** The complaint's id — dedupes its disclosure within a position. */
   grievanceId: string;
+}
+
+/** 144 — a candidate who withdrew their OWN candidacy after the roster was
+ *  final (candidates.status = 'withdrawn', withdrawn_stage <> 'application').
+ *  Listed in the review BELOW the disqualified block — read-only, never
+ *  pickable — with the withdrawal reason Title clickable to reveal the
+ *  Description.  A Stage-1 withdrawal (withdrawn_stage = 'application') never
+ *  reaches this review: the roster was not final yet, so the Electoral Board
+ *  never sees it. */
+export interface WithdrawnCandidateRow {
+  candidateId: string;
+  candidateName: string;
+  partyName: string | null;
+  position: string;
+  /** The reason Title — the only part the published results show. */
+  reasonTitle: string;
+  /** The reason Description — revealed by clicking the Title here. */
+  reasonDetails?: string | null;
 }
 
 /** 117 — Grade Level Representative positions elect two winners; every
@@ -191,6 +211,46 @@ function requiredPicks(
   return p.picksNeeded;
 }
 
+/** 144 — the withdrawal reason line under a withdrawn candidate's row.  The
+ *  Title is always listed; when a Description was recorded the Title is a
+ *  toggle that reveals it (the same click-to-reveal interaction the
+ *  Findings disclosure uses, in the withdrawn block's amber theme).  With no
+ *  Description the Title is plain text — there is nothing to reveal. */
+function WithdrawnReasonDisclosure({ id, title, details }: { id: string; title: string; details: string }) {
+  const [open, setOpen] = useState(false);
+  if (!details) {
+    return (
+      <div className="text-[11px] text-gray-500 pl-1">
+        <span className="font-semibold text-gray-600">Reason:</span> {title}
+      </div>
+    );
+  }
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={`${id}-details`}
+        title={open ? "Hide the reason description." : "Show the reason description."}
+        className="text-[11px] flex items-center gap-1 text-left font-semibold text-amber-800 hover:underline"
+      >
+        <ChevronDown
+          size={12}
+          className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+        />
+        <span className="truncate">Reason: {title}</span>
+      </button>
+      {open && (
+        <div id={`${id}-details`} className="mt-1 rounded-lg bg-amber-50 border border-amber-100 p-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Description</div>
+          <p className="mt-0.5 text-[11px] text-gray-700 whitespace-pre-wrap">{details}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The board has filled every seat it must fill by hand. */
 function isResolved(
   p: PositionTally,
@@ -239,6 +299,10 @@ interface ProclamationDialogProps {
    *  sanctions removed: listed beside the running candidates, read-only and
    *  never pickable, each with the complaint that disqualified it. */
   disqualifiedCandidates?: DisqualifiedCandidateRow[];
+  /** 144 — the candidates who withdrew their own candidacy after the roster
+   *  was final: listed BELOW the disqualified block of their position,
+   *  read-only and never pickable, each with its clickable reason. */
+  withdrawnCandidates?: WithdrawnCandidateRow[];
   /** 114 — the election's Unsubstantiated / Dismissed resolutions.  Every
    *  Findings decision now owes the Board's one-time explanation. */
   otherResolved: OtherResolvedComplaint[];
@@ -280,6 +344,7 @@ export function ProclamationDialog({
   hasComplaints,
   substantiatedGrievances,
   disqualifiedCandidates = [],
+  withdrawnCandidates = [],
   otherResolved,
   onCancel,
   onConfirm,
@@ -297,6 +362,17 @@ export function ProclamationDialog({
     }
     return map;
   }, [disqualifiedCandidates]);
+  // 144 — the same grouping for the withdrawers (roster-final withdrawals
+  // only; Stage-1 withdrawals never arrive here).
+  const withdrawnByPosition = useMemo(() => {
+    const map = new Map<string, WithdrawnCandidateRow[]>();
+    for (const w of withdrawnCandidates) {
+      const list = map.get(w.position);
+      if (list) list.push(w);
+      else map.set(w.position, [w]);
+    }
+    return map;
+  }, [withdrawnCandidates]);
   const [resolutions, setResolutions] = useState<Record<string, DraftResolution>>({});
   const [pendingPick, setPendingPick] = useState<{
     position: string;
@@ -335,6 +411,20 @@ export function ProclamationDialog({
   // why nothing can be proclaimed there.
   const orphanDisqualified = [...disqualifiedByPosition.entries()].filter(
     ([position]) => !positions.some((p) => p.position === position),
+  );
+  // 144 — the same orphan handling for withdrawers: a position whose every
+  // candidate withdrew shows its withdrawn block in place of a tally.
+  const orphanWithdrawn = [...withdrawnByPosition.entries()].filter(
+    ([position]) => !positions.some((p) => p.position === position),
+  );
+  // Every position with removed candidates but no running ones — one
+  // merged orphan section each, disqualified block above the withdrawn one.
+  const orphanPositions = [
+    ...new Set([...orphanDisqualified, ...orphanWithdrawn].map(([position]) => position)),
+  ].sort(
+    (a, b) =>
+      (POSITION_INDEX.get(a) ?? POSITION_ORDER.length) -
+      (POSITION_INDEX.get(b) ?? POSITION_ORDER.length),
   );
   // 123 — a position is settled once the board either affirmed its default
   // winner(s) or manually named every seat itself; with no complaint only
@@ -532,18 +622,88 @@ export function ProclamationDialog({
     );
   };
 
+  // 144 — one position's withdrawn block: the same read-only treatment as
+  // the disqualified block (plain divs, never buttons — a withdrawn
+  // candidate is not in the running and cannot be proclaimed), rendered
+  // BELOW its position's disqualified block.  Each row carries the reason
+  // Title; when a Description exists the Title is a toggle that reveals it.
+  const renderWithdrawn = (positionKey: string, rows: WithdrawnCandidateRow[]) => {
+    const idSlug = positionKey.replace(/[^a-zA-Z0-9]+/g, "-");
+    return (
+      <div className="border-t border-amber-100 bg-amber-50/40 p-2 space-y-1.5">
+        <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-amber-700 flex items-center gap-1.5">
+          <UserMinus size={12} /> Withdrawn — excluded from the tally
+        </div>
+        {rows.map((w) => {
+          const profile = profiles[w.candidateId];
+          const details = (w.reasonDetails ?? "").trim();
+          return (
+            <div
+              key={w.candidateId}
+              className="rounded-xl border border-amber-200 bg-white px-3 py-2 space-y-1.5"
+            >
+              <div className="flex items-center gap-3 opacity-75 cursor-not-allowed">
+                {profile?.picture ? (
+                  <img
+                    src={profile.picture}
+                    alt={w.candidateName}
+                    className="w-9 h-9 rounded-full object-cover border-2 border-amber-200 flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0 border-2 border-amber-200">
+                    <Users size={15} className="text-gray-400" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm truncate text-gray-500">{w.candidateName}</div>
+                  <div className="text-[11px] truncate text-gray-400">
+                    {w.partyName || "Independent"}
+                    {profile?.gradeLevel ? ` · ${profile.gradeLevel}` : ""}
+                  </div>
+                </div>
+                <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-200">
+                  Withdrawn
+                </span>
+              </div>
+              {/* The reason: Title is the visible (and, with a Description
+                  recorded, clickable) line; the Description reveals beneath
+                  it — the same interaction the Findings disclosure uses. */}
+              <WithdrawnReasonDisclosure
+                id={`proclaim-withdrawn-reason-${w.candidateId}-${idSlug}`}
+                title={w.reasonTitle}
+                details={details}
+              />
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   // 127 — a full section for a position with no running candidates left:
-  // only its disqualified block, under a red status badge.
-  const renderDisqualifiedSection = (position: string, rows: DisqualifiedCandidateRow[]) => (
+  // its disqualified block above its withdrawn block (144), under a red
+  // status badge (or an amber one when only withdrawals emptied it).
+  const renderOrphanSection = (
+    position: string,
+    rows: DisqualifiedCandidateRow[],
+    withdrawnRows?: WithdrawnCandidateRow[],
+  ) => (
     <section key={position} className="rounded-2xl border border-gray-200 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-gray-50 border-b border-gray-100">
         <h4 className="text-sm font-semibold text-gray-900">{position}</h4>
-        <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
-          All candidates disqualified
-        </span>
+        {rows.length > 0 ? (
+          <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
+            All candidates disqualified
+          </span>
+        ) : (
+          <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-200">
+            All candidates withdrawn
+          </span>
+        )}
       </div>
       <div className="p-2">
-        {renderDisqualified(position, rows)}
+        {rows.length > 0 && renderDisqualified(position, rows)}
+        {withdrawnRows && withdrawnRows.length > 0 && renderWithdrawn(position, withdrawnRows)}
       </div>
     </section>
   );
@@ -594,10 +754,14 @@ export function ProclamationDialog({
               <div className="py-12 text-center text-sm text-gray-500">
                 There are no approved candidates to proclaim for this election.
               </div>
-              {/* 127 — even with nothing left to proclaim, the review still
-                  names who was removed and why. */}
-              {orphanDisqualified.map(([position, rows]) =>
-                renderDisqualifiedSection(position, rows),
+              {/* 127/144 — even with nothing left to proclaim, the review still
+                  names who was removed or withdrew, and why. */}
+              {orphanPositions.map((position) =>
+                renderOrphanSection(
+                  position,
+                  disqualifiedByPosition.get(position) ?? [],
+                  withdrawnByPosition.get(position),
+                ),
               )}
             </div>
           ) : (
@@ -765,6 +929,10 @@ export function ProclamationDialog({
                 // 127 — the candidates a substantiated grievance removed
                 // from this position; rendered read-only below the tally.
                 const disqualifiedHere = disqualifiedByPosition.get(p.position);
+                // 144 — the candidates of this position who withdrew their
+                // own candidacy after the roster was final; rendered
+                // read-only BELOW the disqualified block.
+                const withdrawnHere = withdrawnByPosition.get(p.position);
                 // 117 — the pick targets are the tied group the board must
                 // resolve: the top-count candidates themselves when more
                 // are tied than there are seats, or the next-count
@@ -994,6 +1162,11 @@ export function ProclamationDialog({
                         Findings) that removed them. */}
                     {disqualifiedHere && renderDisqualified(p.position, disqualifiedHere)}
 
+                    {/* 144 — this position's withdrawers, listed BELOW the
+                        disqualified block: read-only rows, each with its
+                        reason Title (clickable to reveal the Description). */}
+                    {withdrawnHere && renderWithdrawn(p.position, withdrawnHere)}
+
                     {/* 081 — the tie footer; 123 — in choice mode (complaint
                         on record, no affirmation) it renders for non-tie
                         positions too, offering the board's own choice. */}
@@ -1051,12 +1224,16 @@ export function ProclamationDialog({
                 );
               })}
 
-              {/* 127 — a position whose every candidate was disqualified has
-                  no tally at all: its removed candidates still get their
-                  section so the review shows why nothing can be proclaimed
-                  there. */}
-              {orphanDisqualified.map(([position, rows]) =>
-                renderDisqualifiedSection(position, rows),
+              {/* 127/144 — a position whose every candidate was disqualified
+                  or withdrew has no tally at all: its removed candidates
+                  still get their section so the review shows why nothing can
+                  be proclaimed there. */}
+              {orphanPositions.map((position) =>
+                renderOrphanSection(
+                  position,
+                  disqualifiedByPosition.get(position) ?? [],
+                  withdrawnByPosition.get(position),
+                ),
               )}
             </div>
           )}

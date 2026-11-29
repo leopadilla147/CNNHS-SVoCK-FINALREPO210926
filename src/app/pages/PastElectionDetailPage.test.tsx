@@ -64,6 +64,7 @@ function results(overrides: Partial<PastElectionResults> = {}): PastElectionResu
       abstentions: 5,
       totalBallots: 155,
     },
+    withdrawnCandidates: [],
     positions: [position()],
     ...overrides,
   };

@@ -97,6 +97,9 @@ const MASTER_RECORD = {
   birthdate: "2012-05-01",
   grade_level: "Grade 7",
   gender: "Female",
+  // 145: the SECTION column rides along since 036 — when non-blank it
+  // prefills and locks the form's Section input and joins the match rule.
+  section: "Sampaguita",
 };
 
 function renderPage() {
@@ -125,6 +128,7 @@ function fillRegistrationForm(overrides: Record<string, string> = {}) {
     middleName: "Cruz",
     lastName: "Santos",
     grade: "Grade 7",
+    section: "Sampaguita",
     gender: "Female",
     birthdate: "2012-05-01",
     email: "maria.santos@cnnhs.edu",
@@ -134,6 +138,7 @@ function fillRegistrationForm(overrides: Record<string, string> = {}) {
   fireEvent.change(screen.getByPlaceholderText("e.g. Maria"), { target: { value: v.firstName } });
   fireEvent.change(screen.getByPlaceholderText("e.g. Cruz"), { target: { value: v.middleName } });
   fireEvent.change(screen.getByPlaceholderText("e.g. Santos"), { target: { value: v.lastName } });
+  fireEvent.change(screen.getByPlaceholderText("e.g. Sampaguita"), { target: { value: v.section } });
   const selects = screen.getAllByRole("combobox");
   fireEvent.change(selects[0], { target: { value: v.grade } });
   fireEvent.change(selects[1], { target: { value: v.gender } });
@@ -179,7 +184,7 @@ async function verifyEmail() {
 }
 
 describe("RegisterPage (LRN-first redesign)", () => {
-  it("renders LRN first, then the name row, then grade/gender/birthdate in one 3-column row", () => {
+  it("renders LRN first, then the name row, then section/grade/gender/birthdate in one row", () => {
     renderPage();
 
     const lrn = screen.getByPlaceholderText("12-digit LRN");
@@ -187,21 +192,25 @@ describe("RegisterPage (LRN-first redesign)", () => {
     const grade = screen.getAllByRole("combobox")[0];
     const gender = screen.getAllByRole("combobox")[1];
     const birthdate = screen.getByLabelText("Birth month");
+    const section = screen.getByPlaceholderText("e.g. Sampaguita");
 
-    // LRN -> Name row -> Grade/Gender/Birthdate row (document order)
+    // LRN -> Name row -> Section/Grade/Gender/Birthdate row (document order)
     expect(lrn.compareDocumentPosition(firstName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const nameRow = firstName.closest('[class*="sm:grid-cols-3"]');
-    const detailRow = grade.closest('[class*="sm:grid-cols-3"]');
+    const detailRow = grade.closest('[class*="lg:grid-cols-4"]');
     expect(nameRow).toBeTruthy();
     expect(detailRow).toBeTruthy();
     expect(nameRow).not.toBe(detailRow);
     expect(nameRow!.compareDocumentPosition(detailRow!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lrn.compareDocumentPosition(nameRow!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Grade Level, Gender and Birthdate sit in the same one-line 3-column row
-    expect(detailRow!.className).toContain("sm:grid-cols-3");
-    expect(detailRow!.children.length).toBe(3);
+    // Section sits LEFT of Grade Level (145 placement), and the four fields
+    // share the one-line row (4 columns on desktop).
+    expect(detailRow!.className).toContain("lg:grid-cols-4");
+    expect(detailRow!.children.length).toBe(4);
+    expect(section.compareDocumentPosition(grade) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(detailRow!.contains(section)).toBe(true);
     expect(detailRow!.contains(gender)).toBe(true);
     expect(detailRow!.contains(birthdate)).toBe(true);
   });
@@ -349,11 +358,124 @@ describe("RegisterPage (LRN-first redesign)", () => {
       lastName: "Santos",
       gradeLevel: "Grade 7",
       gender: "Female",
+      section: "Sampaguita",
       birthdate: "2012-05-01",
       lrn: LRN,
       email: "maria.santos@cnnhs.edu",
       password: "secret123",
     });
+    expect(await screen.findByText("Registration Submitted!")).toBeInTheDocument();
+    expect(screen.getByText(/automatically approved/i)).toBeInTheDocument();
+  });
+
+  it("requires a Section before the registration can be submitted (145)", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: false,
+    });
+
+    renderPage();
+    typeLrn();
+    await screen.findByText(/not found in the system or the Student Masterlist/i, {}, { timeout: 2000 });
+
+    fillRegistrationForm({ section: "" });
+    await verifyEmail();
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+
+    expect(screen.getByText("Section is required.")).toBeInTheDocument();
+    expect(mockRegisterStudentDirect).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("prefills and locks the Section input when the masterlist holds one (145)", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: true,
+    });
+    mockGetMasterlistRecord.mockResolvedValue(MASTER_RECORD);
+    mockRegisterStudentDirect.mockResolvedValue({
+      id: "s-145",
+      firstName: "Maria",
+      lastName: "Santos",
+      gradeLevel: "Grade 7",
+      gender: "Female",
+      section: "Sampaguita",
+      birthdate: "2012-05-01",
+      lrn: LRN,
+      email: "maria.santos@cnnhs.edu",
+      status: "approved",
+      registeredAt: "2026-11-28",
+    });
+
+    renderPage();
+    typeLrn();
+    await waitFor(
+      () => expect(screen.getByText(/LRN found in the/i)).toBeInTheDocument(),
+      { timeout: 2000 },
+    );
+
+    // The masterlist's section is the official record: the input carries it,
+    // is disabled, and explains where the value came from.
+    const section = screen.getByPlaceholderText("e.g. Sampaguita") as HTMLInputElement;
+    expect(section.value).toBe("Sampaguita");
+    expect(section).toBeDisabled();
+    expect(screen.getByText(/From your Student Masterlist record/i)).toBeInTheDocument();
+
+    fillRegistrationForm();
+    await verifyEmail();
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+
+    await waitFor(() => expect(mockRegisterStudentDirect).toHaveBeenCalledTimes(1));
+    expect(mockRegisterStudentDirect).toHaveBeenCalledWith(
+      expect.objectContaining({ section: "Sampaguita" }),
+    );
+    expect(await screen.findByText("Registration Submitted!")).toBeInTheDocument();
+    expect(screen.getByText(/automatically approved/i)).toBeInTheDocument();
+  });
+
+  it("keeps the Section input editable when the masterlist row has no section (145)", async () => {
+    mockCheckLrnRegistration.mockResolvedValue({
+      inStudents: false,
+      studentStatus: null,
+      inMasterlist: true,
+    });
+    mockGetMasterlistRecord.mockResolvedValue({ ...MASTER_RECORD, section: null });
+    mockRegisterStudentDirect.mockResolvedValue({
+      id: "s-146",
+      firstName: "Maria",
+      lastName: "Santos",
+      gradeLevel: "Grade 7",
+      gender: "Female",
+      section: "Sampaguita",
+      birthdate: "2012-05-01",
+      lrn: LRN,
+      email: "maria.santos@cnnhs.edu",
+      status: "approved",
+      registeredAt: "2026-11-28",
+    });
+
+    renderPage();
+    typeLrn();
+    await waitFor(
+      () => expect(screen.getByText(/LRN found in the/i)).toBeInTheDocument(),
+      { timeout: 2000 },
+    );
+
+    // No section on the sheet -> the field stays free (still required) and
+    // the typed value is accepted; the match rule ignores the blank section.
+    const section = screen.getByPlaceholderText("e.g. Sampaguita") as HTMLInputElement;
+    expect(section).not.toBeDisabled();
+
+    fillRegistrationForm();
+    await verifyEmail();
+    fireEvent.click(screen.getByRole("button", { name: "Submit Registration" }));
+
+    await waitFor(() => expect(mockRegisterStudentDirect).toHaveBeenCalledTimes(1));
+    expect(mockRegisterStudentDirect).toHaveBeenCalledWith(
+      expect.objectContaining({ section: "Sampaguita" }),
+    );
     expect(await screen.findByText("Registration Submitted!")).toBeInTheDocument();
     expect(screen.getByText(/automatically approved/i)).toBeInTheDocument();
   });

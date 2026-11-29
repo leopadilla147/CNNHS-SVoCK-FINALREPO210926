@@ -19,11 +19,12 @@ const PARTY_COLORS: Record<string, { bg: string; border: string; badge: string; 
 
 const fallbackColor = { bg: "#F9FAFB", border: "#6B7280", badge: "bg-gray-100 text-gray-600", text: "#6B7280" };
 
-// Deep links (dashboard stat cards, the pending banners) land here with a
-// filter in the query string.  Anything that is not a filter chip of this
-// page — notably "rejected", which this surface no longer offers — falls
-// back to "all" instead of producing an empty, unexplained list.
-const FILTER_VALUES = ["all", "pending", "approved"] as const;
+// Deep links (dashboard stat cards, the pending banners, 144's withdrawal
+// notification) land here with a filter in the query string.  Anything that
+// is not a filter chip of this page — notably "rejected", which this surface
+// no longer offers — falls back to "all" instead of producing an empty,
+// unexplained list.
+const FILTER_VALUES = ["all", "pending", "approved", "withdrawn"] as const;
 const readStatusFilter = (param: string | null) =>
   param && FILTER_VALUES.includes(param as (typeof FILTER_VALUES)[number]) ? param : "all";
 
@@ -432,6 +433,8 @@ export default function AdminCandidates() {
   const getStatusBadge = (status: string) => {
     if (status === "approved") return <span className="text-xs px-2.5 py-1 rounded-full bg-green-100 text-green-700 font-medium flex items-center gap-1 w-fit"><CheckCircle size={11} /> Approved</span>;
     if (status === "rejected") return <span className="text-xs px-2.5 py-1 rounded-full bg-red-100 text-red-700 font-medium flex items-center gap-1 w-fit"><XCircle size={11} /> Rejected</span>;
+    // 144: the student pulled their own candidacy — settled, neutral gray.
+    if (status === "withdrawn") return <span className="text-xs px-2.5 py-1 rounded-full bg-gray-200 text-gray-600 font-medium flex items-center gap-1 w-fit"><XCircle size={11} /> Withdrawn</span>;
     if (status === "ongoingSubmission") return <span className="text-xs px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 font-medium flex items-center gap-1 w-fit"><Clock size={11} /> Ongoing Submission</span>;
     return <span className="text-xs px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 font-medium flex items-center gap-1 w-fit"><Clock size={11} /> Pending</span>;
   };
@@ -447,7 +450,9 @@ export default function AdminCandidates() {
           `${c.givenName} ${c.surname} ${c.position}`.toLowerCase().includes(search.toLowerCase());
         const matchStatus = statusFilter === "all" || c.status === statusFilter;
         // A screening commissioner only sees what is ready to be screened.
-        const matchGate = isChief || !awaitingPartyPresident(c);
+        // A withdrawn candidacy is no longer awaiting anything — the party
+        // gate must not hide the withdrawal record from its chip.
+        const matchGate = isChief || !awaitingPartyPresident(c) || c.status === "withdrawn";
         // Rejected candidacies are no longer part of this review surface.
         const notRejected = c.status !== "rejected";
         return matchParty && matchSearch && matchStatus && matchGate && notRejected;
@@ -547,11 +552,13 @@ export default function AdminCandidates() {
       )}
 
       {/* Overall Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         {[
           { label: "Total Applications", count: candidates.length, color: "#5C0102" },
           { label: "Pending", count: candidates.filter((c) => c.status === "pending").length, color: "#F59E0B" },
           { label: "Approved", count: candidates.filter((c) => c.status === "approved").length, color: "#10B981" },
+          // 144: students who pulled their own candidacy this period.
+          { label: "Withdrawn", count: candidates.filter((c) => c.status === "withdrawn").length, color: "#6B7280" },
         ].map((s) => (
           <div key={s.label} className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 text-center">
             <div className="text-2xl font-bold mb-0.5" style={{ color: s.color }}>{s.count}</div>
@@ -574,7 +581,7 @@ export default function AdminCandidates() {
             />
           </div>
           <div className="flex gap-2 flex-wrap">
-            {["all", "pending", "approved"].map((f) => (
+            {["all", "pending", "approved", "withdrawn"].map((f) => (
               <button
                 key={f}
                 onClick={() => setStatusFilter(f)}
@@ -716,6 +723,12 @@ export default function AdminCandidates() {
                                     {candidate.status === "rejected" && candidate.rejectionReason && (
                                       <div className="text-[10px] text-red-500 mt-0.5 max-w-[120px] truncate" title={candidate.rejectionReason}>
                                         {candidate.rejectionReason}
+                                      </div>
+                                    )}
+                                    {/* 144: the student's own withdrawal reason title. */}
+                                    {candidate.status === "withdrawn" && candidate.withdrawalReason && (
+                                      <div className="text-[10px] text-gray-500 mt-0.5 max-w-[120px] truncate" title={candidate.withdrawalReason}>
+                                        {candidate.withdrawalReason}
                                       </div>
                                     )}
                                   </td>
@@ -879,6 +892,30 @@ export default function AdminCandidates() {
                   {selected.rejectionDetails && (
                     <div className="mt-2 text-xs text-red-600">{selected.rejectionDetails}</div>
                   )}
+                </div>
+              )}
+
+              {/* 144: the student's own withdrawal — the Screening Office reads
+                  the FULL reason (Title + Description), plus when and at which
+                  stage it happened: 'application' means the roster was not
+                  final yet (a clean removal), anything later surfaces at
+                  Stage 5 as a withdrawn candidate. */}
+              {selected.status === "withdrawn" && selected.withdrawalReason && (
+                <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
+                  <div className="text-xs font-medium text-gray-600 mb-1 uppercase tracking-wide">Withdrawal Reason</div>
+                  <div className="text-sm text-gray-800 font-medium">{selected.withdrawalReason}</div>
+                  {selected.withdrawalDetails && (
+                    <div className="mt-2 text-xs text-gray-600 whitespace-pre-wrap">{selected.withdrawalDetails}</div>
+                  )}
+                  <div className="mt-2 text-xs text-gray-400">
+                    {selected.withdrawnAt && <>Withdrawn on {new Date(selected.withdrawnAt).toLocaleString()}</>}
+                    {selected.withdrawnStage && (
+                      <>
+                        {selected.withdrawnAt ? " · " : ""}
+                        During the {selected.withdrawnStage === "application" ? "Candidacy Application Stage (Stage 1)" : `${selected.withdrawnStage.replace(/_/g, " ")} stage`}
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
               <div className="flex gap-2 pt-2">

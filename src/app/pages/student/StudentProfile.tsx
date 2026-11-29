@@ -1,6 +1,6 @@
 // file: StudentProfile.tsx
 import { useRef, useState } from "react";
-import { User, Mail, Calendar, BookOpen, GraduationCap, Hash, CheckCircle, Activity, Clock, AlertCircle, Eye, EyeOff, Camera, Trash2 } from "lucide-react";
+import { User, Mail, Calendar, BookOpen, GraduationCap, Users, Hash, CheckCircle, Activity, Clock, AlertCircle, Eye, EyeOff, Camera, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useApp } from "../../context/AppContext";
 import { updateStudentPassword, uploadStudentPicture, updateMyProfilePictureRpc, deleteStudentPictureRpc } from "../../lib/supabaseData";
@@ -209,7 +209,10 @@ export default function StudentProfile() {
                 />
               </div>
               <h3 className="text-white">{student.firstName} {student.lastName}</h3>
-              <p className="text-white/70 text-xs mt-1">{student.gradeLevel}</p>
+              {/* 145: grade level + class section under the name */}
+              <p className="text-white/70 text-xs mt-1">
+                {student.gradeLevel}{student.section ? ` • ${student.section}` : ""}
+              </p>
               <span className={`inline-block mt-2 text-xs px-3 py-1 rounded-full font-medium ${
                 student.status === "approved" ? "bg-green-400/20 text-green-200" :
                 student.status === "pending" ? "bg-amber-400/20 text-amber-200" : "bg-red-400/20 text-red-200"
@@ -241,6 +244,8 @@ export default function StudentProfile() {
               <InfoRow icon={<User size={14} />} label="Full Name" value={`${student.firstName} ${student.middleName ? student.middleName + " " : ""}${student.lastName}`} />
               <InfoRow icon={<Mail size={14} />} label="Email" value={student.email || ""} />
               <InfoRow icon={<GraduationCap size={14} />} label="Grade Level" value={student.gradeLevel} />
+              {/* 145: the class section captured at registration */}
+              <InfoRow icon={<Users size={14} />} label="Section" value={student.section || ""} />
               <InfoRow icon={<User size={14} />} label="Gender" value={student.gender} />
               <InfoRow icon={<Calendar size={14} />} label="Birthdate" value={student.birthdate} />
               <InfoRow icon={<Hash size={14} />} label="LRN" value={student.lrn} />
@@ -303,7 +308,9 @@ export default function StudentProfile() {
                   <div className={`font-medium ${
                     myApplication.status === "approved" ? "text-green-600" :
                     myApplication.status === "pending" ? "text-amber-600" :
-                    myApplication.status === "ongoingSubmission" ? "text-blue-600" : "text-red-600"
+                    myApplication.status === "ongoingSubmission" ? "text-blue-600" :
+                    // 144: withdrawn reads as neutral, not as an error.
+                    myApplication.status === "withdrawn" ? "text-gray-500" : "text-red-600"
                   }`}>
                     {formatStatus(myApplication.status)}
                   </div>

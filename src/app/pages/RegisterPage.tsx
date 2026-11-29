@@ -249,6 +249,7 @@ export default function RegisterPage() {
     middleName: "",
     lastName: "",
     gradeLevel: "",
+    section: "",
     gender: "",
     birthdate: "",
     lrn: "",
@@ -458,6 +459,14 @@ export default function RegisterPage() {
         if (record && !record.middle_name?.trim()) {
           setForm((f) => (f.middleName ? { ...f, middleName: "" } : f));
         }
+        // Same authority rule for the section (145): when the masterlist
+        // holds one, the Section input is prefilled with exactly that value
+        // (and locked via masterHasSection) so it can never drift from the
+        // enrolled record.
+        const masterSection = record?.section?.trim();
+        if (masterSection) {
+          setForm((f) => (f.section === masterSection ? f : { ...f, section: masterSection }));
+        }
         const status: LrnStatus = record ? "inMasterlist" : "notFound";
         apply(status, record);
         return { status, record };
@@ -491,6 +500,9 @@ export default function RegisterPage() {
     if (!form.firstName.trim()) newErrors.firstName = "First name is required.";
     if (!form.lastName.trim()) newErrors.lastName = "Last name is required.";
     if (!form.gradeLevel) newErrors.gradeLevel = "Grade level is required.";
+    // 145: the class section is part of the official record — required for
+    // every registration, and locked to the masterlist value when it has one.
+    if (!form.section.trim()) newErrors.section = "Section is required.";
     if (!form.gender) newErrors.gender = "Gender is required.";
     if (!form.birthdate) {
       newErrors.birthdate = "Birthdate is required.";
@@ -571,6 +583,7 @@ export default function RegisterPage() {
           birthdate: form.birthdate,
           gradeLevel: form.gradeLevel,
           gender: form.gender,
+          section: form.section.trim(),
         },
         record,
       )) {
@@ -588,6 +601,7 @@ export default function RegisterPage() {
         lastName: form.lastName.trim(),
         gradeLevel: form.gradeLevel,
         gender: form.gender,
+        section: form.section.trim(),
         birthdate: form.birthdate,
         lrn: form.lrn.trim(),
         email: form.email.trim(),
@@ -645,7 +659,7 @@ export default function RegisterPage() {
               <>
                 Your registration details matched the official{" "}
                 <strong>Student Masterlist</strong> (LRN, full name, birthdate,
-                grade level, and gender). Your account has been{" "}
+                grade level, section, and gender). Your account has been{" "}
                 <strong>automatically approved</strong> and is ready for login.
               </>
             ) : (
@@ -687,6 +701,12 @@ export default function RegisterPage() {
   // else (not in masterlist / still checking / errored) keeps a free field.
   const masterHasNoMiddleName = Boolean(masterRecord) && !masterRecord?.middle_name?.trim();
 
+  // 145: same authority rule for the section — when the masterlist holds
+  // one, the input is prefilled with exactly that value and locked; a
+  // masterlist row without a section (or no masterlist row at all) keeps
+  // the field free (still required).
+  const masterHasSection = Boolean(masterRecord?.section?.trim());
+
   const lrnBanner = (() => {
     if (lrnStatus === "checking") {
       return (
@@ -723,7 +743,7 @@ export default function RegisterPage() {
           <CheckCircle size={16} className="mt-0.5 shrink-0 text-emerald-600" />
           <span className="leading-relaxed">
             LRN found in the <strong>Student Masterlist</strong>. Enter your details exactly as
-            enrolled — full name, grade level, gender, and birthdate. Exact matches are approved
+            enrolled — full name, grade level, section, gender, and birthdate. Exact matches are approved
             automatically; any mismatch prevents registration.
           </span>
         </div>
@@ -788,7 +808,7 @@ export default function RegisterPage() {
                   <span>IMPORTANT INSTRUCTION</span>
                 </div>
                 <p className="text-amber-950 text-sm sm:text-[15px] leading-relaxed">
-                  <strong className="font-bold text-[#5C0102]">Enter your LRN first</strong>. The system will automatically check it as you type. If your LRN is in the Student Masterlist, your <strong className="font-bold text-gray-950">name, grade level, gender, and birthdate</strong> must match the records exactly for automatic approval. <strong className="font-bold text-[#5C0102]">Any mismatch will prevent automatic approval</strong>. If your LRN is not yet in the system or Student Masterlist, your registration will remain <strong className="font-bold text-amber-900">pending SSLG Adviser verification</strong>. You must also <strong className="font-bold text-[#5C0102]">verify your email address</strong> — we will send a one-time code, and registration cannot be submitted until it is verified. For security purposes, the system will not disclose which personal detail does not match.
+                  <strong className="font-bold text-[#5C0102]">Enter your LRN first</strong>. The system will automatically check it as you type. If your LRN is in the Student Masterlist, your <strong className="font-bold text-gray-950">name, grade level, section, gender, and birthdate</strong> must match the records exactly for automatic approval. <strong className="font-bold text-[#5C0102]">Any mismatch will prevent automatic approval</strong>. If your LRN is not yet in the system or Student Masterlist, your registration will remain <strong className="font-bold text-amber-900">pending SSLG Adviser verification</strong>. You must also <strong className="font-bold text-[#5C0102]">verify your email address</strong> — we will send a one-time code, and registration cannot be submitted until it is verified. For security purposes, the system will not disclose which personal detail does not match.
                 </p>
               </div>
             </div>
@@ -873,8 +893,24 @@ export default function RegisterPage() {
                 />
               </div>
 
-              {/* Grade Level, Gender, Birthdate — one line, 3 columns */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
+              {/* Section, Grade Level, Gender, Birthdate — one line on
+                  desktop (145 adds Section first), two columns on tablets */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                {/* 145: the class section (e.g. "Sampaguita", "Section A").
+                    Free-text like the masterlist's SECTION column; when the
+                    masterlist holds one for this LRN it is prefilled and
+                    locked — that value is the official record. */}
+                <InputField
+                  label="Section"
+                  field="section"
+                  placeholder="e.g. Sampaguita"
+                  hint={masterHasSection ? "From your Student Masterlist record" : "Your class or section name"}
+                  value={form.section}
+                  onChange={update}
+                  error={errors.section}
+                  disabled={masterHasSection}
+                />
+
                 <div>
                   <label className="block text-xs sm:text-[13px] font-bold text-gray-800 tracking-wide mb-1.5">
                     Grade Level <span className="text-red-500 font-bold ml-0.5">*</span>

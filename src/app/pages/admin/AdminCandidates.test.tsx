@@ -417,3 +417,63 @@ describe("AdminCandidates review emailer", () => {
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 });
+
+describe("AdminCandidates withdrawn candidacy record (144)", () => {
+  // A student's own withdrawal: the row carries the reason Title +
+  // Description plus when and at which stage it happened.
+  const withdrawnCandidate = {
+    ...candidate("withdrawn", "3", "Withdrawn Applicant"),
+    withdrawalReason: "Personal reasons",
+    withdrawalDetails: "A family matter came up.",
+    withdrawnAt: "2026-11-20T10:00:00+00:00",
+    withdrawnStage: "campaign",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseApp.mockReturnValue({
+      currentUser: {
+        id: "1",
+        name: "Screening Commissioner",
+        role: "admin",
+        commissionerRole: "screening_validation",
+      },
+      candidates: [withdrawnCandidate, candidate("pending", "1", "Pending Applicant")],
+      setCandidates: vi.fn(),
+      electionPeriod: {},
+      addLog: vi.fn(),
+      insertNotification: vi.fn(),
+      students: [],
+    });
+  });
+
+  it("lists withdrawn candidates under the withdrawn chip, honoring the deep link", async () => {
+    const user = userEvent.setup();
+    // 144's RPC notification deep-links to ?filter=withdrawn.
+    renderPage("/admin/candidates?filter=withdrawn");
+    await expandParties(user);
+
+    expect(isActive(chip(/^withdrawn$/i))).toBe(true);
+    expect(screen.getByText(/Withdrawn Applicant/)).toBeTruthy();
+    expect(screen.queryByText(/Pending Applicant/)).toBeNull();
+    // The reason Title rides the roster row itself.
+    expect(screen.getAllByText("Personal reasons").length).toBeGreaterThan(0);
+  });
+
+  it("shows the FULL reason (Title + Description) in the details modal with no review actions", async () => {
+    const user = userEvent.setup();
+    renderPage("/admin/candidates?filter=withdrawn");
+    await expandParties(user);
+    await user.click(screen.getByText("View Application Details"));
+
+    expect(await screen.findByText("Withdrawal Reason")).toBeTruthy();
+    // The title appears twice on this filtered view (roster row + modal).
+    expect(screen.getAllByText("Personal reasons").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("A family matter came up.")).toBeTruthy();
+    expect(screen.getByText(/During the campaign stage/i)).toBeTruthy();
+    // A withdrawal is the student's own decision — the Screening Office
+    // cannot approve or reject it any more.
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reject/ })).toBeNull();
+  });
+});

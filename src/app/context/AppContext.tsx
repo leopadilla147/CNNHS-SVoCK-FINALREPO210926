@@ -55,6 +55,10 @@ export interface Student {
   middleName?: string;
   lastName: string;
   gradeLevel: string;
+  /** 145: the learner's class section (e.g. "Sampaguita").  Required at
+   *  registration; copied verbatim from student_masterlist.section when
+   *  the LRN matched (MASTER-02), so some legacy rows may be blank. */
+  section?: string;
   gender: string;
   birthdate: string;
   lrn: string;
@@ -85,6 +89,9 @@ export interface StudentMasterlistEntry {
   lastName: string;
   birthdate: string;
   gradeLevel: string;
+  /** 145: SECTION column of the uploaded sheet (036), shown in the
+   *  enrollment table and used to prefill/lock the registration field. */
+  section?: string;
   gender?: string;
   schoolYear: string;
   enrollmentStatus: "enrolled" | "transferred" | "graduated" | "inactive";
@@ -150,7 +157,16 @@ export interface Candidate {
   rejectionReason?: string;
   rejectionDetails?: string;
   rejectionTier?: "low" | "high";
-  status: "ongoingSubmission" | "pending" | "approved" | "rejected";
+  /** 144 — the student's own withdrawal.  `withdrawalReason` is the short
+   *  Title (the only part published results show); `withdrawalDetails` is
+   *  the Description (Screening + the Stage 5 proclamation disclosure).
+   *  `withdrawnStage` is the lifecycle stage at withdrawal — 'application'
+   *  marks the clean Stage 1 removal that never surfaces at Stage 5. */
+  withdrawalReason?: string;
+  withdrawalDetails?: string;
+  withdrawnAt?: string;
+  withdrawnStage?: ElectionStage;
+  status: "ongoingSubmission" | "pending" | "approved" | "rejected" | "withdrawn";
   submittedAt: string;
   votes: number;
   studentId: string;
@@ -330,6 +346,8 @@ export type NotificationType =
   | "candidacy_pending"
   | "candidacy_approved"
   | "candidacy_rejected"
+  /** 144: a student withdrew their submitted/approved candidacy. */
+  | "candidacy_withdrawn"
   | "official_list_posted"
   | "nomination_received"
   | "nomination_status_changed"

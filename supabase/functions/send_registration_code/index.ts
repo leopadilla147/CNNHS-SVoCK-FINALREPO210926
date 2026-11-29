@@ -84,6 +84,119 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "\x26#39;");
 }
 
+// =============================================================
+// Branded email shell — the shared design language of every SVoCK
+// email (duplicated per function like the helpers above so each
+// function stays standalone-deployable):
+//   * full HTML document, table-based layout, inline styles —
+//     survives Gmail, Outlook, and mobile clients;
+//   * 600px white card on a soft neutral page, deep-maroon gradient
+//     header (#5C0102 -> #8B0103 -> #3D0001, the site's navbar
+//     brand) with the CN monogram + wordmark, a certificate-gold
+//     rule (#b45309), and the dark site footer (#111827);
+//   * the <style> block only adds small-screen progressive
+//     enhancement — every critical style is inline.
+// =============================================================
+const EMAIL_FONT = "'Montserrat', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+
+// Base body paragraph (margins overridden inline where needed).
+const P_STYLE = `margin:0 0 14px; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;`;
+
+function buildEmailHtml(title: string, bodyHtml: string): string {
+  const year = new Date().getFullYear();
+  return `<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title}</title>
+<style>
+  @media only screen and (max-width: 620px) {
+    .svock-card { width: 100% !important; }
+    .svock-gutter { padding: 18px 8px !important; }
+    .svock-hdr { padding: 24px 22px !important; }
+    .svock-pad { padding: 28px 22px 24px !important; }
+    .svock-code { font-size: 24px !important; letter-spacing: 5px !important; }
+  }
+</style>
+</head>
+<body style="margin:0; padding:0; background-color:#f2f0f1;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f2f0f1;">
+    <tr>
+      <td align="center" class="svock-gutter" style="padding:32px 12px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="svock-card" width="600" style="width:600px; max-width:600px; background-color:#ffffff; border:1px solid #e6e0e1; border-radius:12px;">
+          <tr>
+            <td class="svock-hdr" style="background-color:#5C0102; background-image:linear-gradient(135deg, #7A0203 0%, #5C0102 55%, #3D0001 100%); border-radius:12px 12px 0 0; padding:26px 36px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="width:56px; height:56px; border:3px solid #d97706; border-radius:50%; text-align:center; vertical-align:middle; padding:0;">
+                    <img src="https://cnnhs-svock.netlify.app/cnnhs-logo.png" width="56" height="56" alt="CNNHS Seal" style="display:block; width:56px; height:56px; border-radius:50%; color:#f0dedd; font-family:${EMAIL_FONT}; font-size:11px; letter-spacing:0.5px;">
+                  </td>
+                  <td style="padding-left:16px; font-family:${EMAIL_FONT};">
+                    <div style="font-size:19px; font-weight:bold; letter-spacing:0.5px; color:#ffffff; line-height:1.3;">CNNHS SVoCK</div>
+                    <div style="font-size:12px; color:#f0dedd; letter-spacing:0.4px; line-height:1.5;">Camarines Norte National High School</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="height:4px; background-color:#b45309; background-image:linear-gradient(90deg, #d97706 0%, #b45309 100%); font-size:0; line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td class="svock-pad" style="padding:34px 40px 32px; background-color:#ffffff; font-family:${EMAIL_FONT};">
+${bodyHtml}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#111827; border-radius:0 0 12px 12px; padding:24px 36px; text-align:center; font-family:${EMAIL_FONT};">
+              <div style="font-size:13px; font-weight:bold; letter-spacing:0.6px; color:#ffffff;">CNNHS-SVoCK Electoral Commission</div>
+              <div style="font-size:11px; color:#9ca3af; margin-top:4px;">Camarines Norte National High School</div>
+              <div style="width:44px; height:2px; background-color:#b45309; margin:14px auto; font-size:0; line-height:0;">&nbsp;</div>
+              <div style="font-size:11px; color:#6b7280; line-height:1.8;">
+                Student Vote Counting Kiosk<br>
+                <a href="https://cnnhs-svock.netlify.app" style="color:#9ca3af; text-decoration:none;">cnnhs-svock.netlify.app</a>
+                &nbsp;&bull;&nbsp;
+                <a href="mailto:cnnhsonline@gmail.com" style="color:#9ca3af; text-decoration:none;">cnnhsonline@gmail.com</a><br>
+                &copy; ${year} Camarines Norte National High School &mdash; Election Management System
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+// Centered OTP code box: small caption, the large letter-spaced code,
+// then the validity line.
+function codeBoxHtml(caption: string, code: string, captionLine: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:20px 0 16px;">
+      <tr>
+        <td style="background-color:#faf5f4; border:1px solid #e7d3d1; border-radius:10px; padding:22px 20px; text-align:center;">
+          <div style="font-family:${EMAIL_FONT}; font-size:10px; font-weight:bold; letter-spacing:2.5px; color:#a1716e; margin-bottom:10px;">${caption}</div>
+          <div class="svock-code" style="font-family:${EMAIL_FONT}; font-size:32px; font-weight:bold; letter-spacing:8px; color:#5C0102; line-height:1.2;">${code}</div>
+          <div style="font-family:${EMAIL_FONT}; font-size:12.5px; color:#8c6a67; margin-top:12px;">${captionLine}</div>
+        </td>
+      </tr>
+    </table>`;
+}
+
+// Soft amber "wrong person?" callout used for the ignore-this-email notes.
+function noticeHtml(html: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:16px 0 0;">
+      <tr>
+        <td style="background-color:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px 16px; font-family:${EMAIL_FONT}; font-size:13px; line-height:1.6; color:#78350f;">
+          <strong style="letter-spacing:0.5px;">PAALALA:</strong> ${html}
+        </td>
+      </tr>
+    </table>`;
+}
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Throttles (shared quota with nothing — registration codes live in their
@@ -228,16 +341,17 @@ serve(async (req) => {
     }
 
     const safeCode = escapeHtml(code);
-    const htmlContent = `
-      <p>Magandang araw,</p>
-      <p>Nakatanggap kami ng request na gamitin ang email na ito sa pagrehistro sa SVoCK (CNNHS Student Online Voting &amp; Complaints Kiosk).</p>
-      <p>Ilagay ang code na ito sa Student Registration page upang i-verify ang iyong email:</p>
-      <p style="font-size:22px; font-weight:bold; letter-spacing:3px;">${safeCode}</p>
-      <p>Ang code ay balido lamang sa loob ng 15 minuto.</p>
-      <p>Kung hindi ikaw ang nag-request nito, maaari mong balewalain ang email na ito — walang account na gagawin.</p>
-      <p>Maraming salamat.</p>
-      <p><strong>CNNHS-SVoCK Electoral Commission</strong></p>
-    `;
+    const htmlContent = buildEmailHtml(
+      "SVoCK Registration Verification Code",
+      `
+        <p style="${P_STYLE}">Magandang araw,</p>
+        <p style="${P_STYLE}">Nakatanggap kami ng request na gamitin ang email na ito sa pagrehistro sa CNNHS SVoCK (Student Vote Counting Kiosk).</p>
+        <p style="${P_STYLE}">Ilagay ang code na ito sa Student Registration page upang i-verify ang iyong email:</p>
+        ${codeBoxHtml("VERIFICATION CODE", safeCode, "Ang code ay balido lamang sa loob ng 15 minuto.")}
+        ${noticeHtml("Kung hindi ikaw ang nag-request nito, maaari mong balewalain ang email na ito — walang account na gagawin.")}
+        <p style="margin:18px 0 0; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Maraming salamat.</p>
+      `,
+    );
     const textContent =
       `Magandang araw,\n\n` +
       `Request na gamitin ang email na ito sa pagrehistro sa SVoCK.\n` +

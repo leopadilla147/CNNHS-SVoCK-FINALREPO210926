@@ -95,6 +95,148 @@ function reasonItems(reason: string | null): string[] {
   ];
 }
 
+// =============================================================
+// Branded email shell + shared blocks — the design language of every
+// SVoCK email (duplicated per function like the helpers above so each
+// function stays standalone-deployable): full HTML document, table
+// layout, inline styles — survives Gmail / Outlook / mobile.  600px
+// white card on a soft neutral page, deep-maroon gradient header
+// (#5C0102 -> #8B0103 -> #3D0001, the site's navbar brand) with the
+// CN monogram + wordmark, a certificate-gold rule (#b45309), and the
+// dark site footer (#111827).  The <style> block only adds small-
+// screen progressive enhancement — every critical style is inline.
+// =============================================================
+const EMAIL_FONT = "'Montserrat', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+
+// Base body paragraph (margins overridden inline where needed).
+const P_STYLE = `margin:0 0 14px; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;`;
+
+function buildEmailHtml(title: string, bodyHtml: string): string {
+  const year = new Date().getFullYear();
+  return `<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title}</title>
+<style>
+  @media only screen and (max-width: 620px) {
+    .svock-card { width: 100% !important; }
+    .svock-gutter { padding: 18px 8px !important; }
+    .svock-hdr { padding: 24px 22px !important; }
+    .svock-pad { padding: 28px 22px 24px !important; }
+    .svock-code { font-size: 24px !important; letter-spacing: 5px !important; }
+  }
+</style>
+</head>
+<body style="margin:0; padding:0; background-color:#f2f0f1;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f2f0f1;">
+    <tr>
+      <td align="center" class="svock-gutter" style="padding:32px 12px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="svock-card" width="600" style="width:600px; max-width:600px; background-color:#ffffff; border:1px solid #e6e0e1; border-radius:12px;">
+          <tr>
+            <td class="svock-hdr" style="background-color:#5C0102; background-image:linear-gradient(135deg, #7A0203 0%, #5C0102 55%, #3D0001 100%); border-radius:12px 12px 0 0; padding:26px 36px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="width:56px; height:56px; border:3px solid #d97706; border-radius:50%; text-align:center; vertical-align:middle; padding:0;">
+                    <img src="https://cnnhs-svock.netlify.app/cnnhs-logo.png" width="56" height="56" alt="CNNHS Seal" style="display:block; width:56px; height:56px; border-radius:50%; color:#f0dedd; font-family:${EMAIL_FONT}; font-size:11px; letter-spacing:0.5px;">
+                  </td>
+                  <td style="padding-left:16px; font-family:${EMAIL_FONT};">
+                    <div style="font-size:19px; font-weight:bold; letter-spacing:0.5px; color:#ffffff; line-height:1.3;">CNNHS SVoCK</div>
+                    <div style="font-size:12px; color:#f0dedd; letter-spacing:0.4px; line-height:1.5;">Camarines Norte National High School</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="height:4px; background-color:#b45309; background-image:linear-gradient(90deg, #d97706 0%, #b45309 100%); font-size:0; line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td class="svock-pad" style="padding:34px 40px 32px; background-color:#ffffff; font-family:${EMAIL_FONT};">
+${bodyHtml}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#111827; border-radius:0 0 12px 12px; padding:24px 36px; text-align:center; font-family:${EMAIL_FONT};">
+              <div style="font-size:13px; font-weight:bold; letter-spacing:0.6px; color:#ffffff;">CNNHS-SVoCK Electoral Commission</div>
+              <div style="font-size:11px; color:#9ca3af; margin-top:4px;">Camarines Norte National High School</div>
+              <div style="width:44px; height:2px; background-color:#b45309; margin:14px auto; font-size:0; line-height:0;">&nbsp;</div>
+              <div style="font-size:11px; color:#6b7280; line-height:1.8;">
+                Student Vote Counting Kiosk<br>
+                <a href="https://cnnhs-svock.netlify.app" style="color:#9ca3af; text-decoration:none;">cnnhs-svock.netlify.app</a>
+                &nbsp;&bull;&nbsp;
+                <a href="mailto:cnnhsonline@gmail.com" style="color:#9ca3af; text-decoration:none;">cnnhsonline@gmail.com</a><br>
+                &copy; ${year} Camarines Norte National High School &mdash; Election Management System
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+// Verdict pill stamped at the top of review emails.
+function pillHtml(text: string, bg: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;">
+      <tr>
+        <td style="background-color:${bg}; border-radius:999px; padding:7px 20px; font-family:${EMAIL_FONT}; font-size:11px; font-weight:bold; letter-spacing:2.5px; color:#ffffff;">${text}</td>
+      </tr>
+    </table>`;
+}
+
+// Bulletproof brand-maroon CTA button (padding on the td so Outlook
+// sizes it correctly) with the plain fallback link underneath.
+function ctaHtml(url: string, label: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 8px;">
+      <tr>
+        <td style="background-color:#5C0102; background-image:linear-gradient(135deg, #7A0203 0%, #5C0102 55%, #450001 100%); border-radius:8px; text-align:center; padding:14px 34px;">
+          <a href="${url}" target="_blank" style="font-family:${EMAIL_FONT}; font-size:14px; font-weight:bold; letter-spacing:0.3px; color:#ffffff; text-decoration:none;">${label}</a>
+        </td>
+      </tr>
+    </table>
+    <p style="margin:0 0 6px; font-family:${EMAIL_FONT}; font-size:12.5px; color:#6b7280; text-align:center;">O pindutin ang link: <a href="${url}" target="_blank" style="color:#5C0102; font-weight:bold; text-decoration:none;">${url}</a></p>`;
+}
+
+// Light labelled info strip (LRN, extra remarks, ...).
+function infoRowHtml(html: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:18px 0;">
+      <tr>
+        <td style="background-color:#f7f6f8; border:1px solid #e5e2e6; border-radius:8px; padding:12px 16px; font-family:${EMAIL_FONT}; font-size:13.5px; line-height:1.6; color:#4b5563;">${html}</td>
+      </tr>
+    </table>`;
+}
+
+// Rejection reasons card — pale red panel with a strong red edge.
+function reasonsCardHtml(listHtml: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:14px 0 18px;">
+      <tr>
+        <td style="background-color:#fef2f2; border-left:4px solid #b91c1c; border-radius:0 8px 8px 0; padding:16px 20px;">
+          <ul style="margin:0; padding-left:18px; font-family:${EMAIL_FONT}; font-size:14px; line-height:1.7; color:#7f1d1d;">${listHtml}</ul>
+        </td>
+      </tr>
+    </table>`;
+}
+
+// Soft amber "wrong person?" callout used for the security notes.
+function noticeHtml(html: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:16px 0 0;">
+      <tr>
+        <td style="background-color:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px 16px; font-family:${EMAIL_FONT}; font-size:13px; line-height:1.6; color:#78350f;">
+          <strong style="letter-spacing:0.5px;">PAALALA:</strong> ${html}
+        </td>
+      </tr>
+    </table>`;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -224,19 +366,19 @@ serve(async (req) => {
 
     if (action === "approved") {
       subject = "SVoCK — Student Registration Approved";
-      htmlContent = `
-        <p>Magandang araw, <strong>${safeName}</strong>,</p>
-        <p>Maligayang pagbati! Ang iyong student registration sa SVoCK (CNNHS Student Online Voting & Complaints Kiosk) ay <strong style="color:#15803d;">APPROVED</strong> na ng SSLG Adviser.</p>
-        <p>Maaari ka nang mag-log in gamit ang iyong nirehistrong email at password upang ma-access ang election system.</p>
-        <p style="margin:24px 0;">
-          <a href="${LOGIN_URL}" style="display:inline-block; background-color:#15803d; color:#ffffff; padding:12px 28px; border-radius:6px; text-decoration:none; font-weight:bold;">Mag-log in sa SVoCK</a>
-        </p>
-        <p style="font-size:13px; color:#555;">O pindutin ang link: <a href="${LOGIN_URL}" style="color:#15803d;">${LOGIN_URL}</a></p>
-        <p style="font-size:13px; color:#555;">LRN: <strong>${safeLrn}</strong></p>
-        <p>Kung hindi ikaw ang nag-register ng account na ito, makipag-ugnayan agad sa SSLG Adviser.</p>
-        <p>Maraming salamat.</p>
-        <p><strong>CNNHS-SVoCK Electoral Commission</strong></p>
-      `;
+      htmlContent = buildEmailHtml(
+        subject,
+        `
+          ${pillHtml("APPROVED", "#15803d")}
+          <p style="${P_STYLE}">Magandang araw, <strong style="color:#27272a;">${safeName}</strong>,</p>
+          <p style="${P_STYLE}">Maligayang pagbati! Ang iyong student registration sa CNNHS SVoCK (Student Vote Counting Kiosk) ay <strong style="color:#15803d;">APPROVED</strong> na ng SSLG Adviser.</p>
+          <p style="${P_STYLE}">Maaari ka nang mag-log in gamit ang iyong nirehistrong email at password upang ma-access ang election system.</p>
+          ${ctaHtml(LOGIN_URL, "Mag-log in sa SVoCK")}
+          ${infoRowHtml(`LRN: <strong style="color:#27272a;">${safeLrn}</strong>`)}
+          ${noticeHtml("Kung hindi ikaw ang nag-register ng account na ito, makipag-ugnayan agad sa SSLG Adviser.")}
+          <p style="margin:18px 0 0; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Maraming salamat.</p>
+        `,
+      );
       textContent =
         `Magandang araw, ${fullName || "Student"},\n\n` +
         `Maligayang pagbati! Ang iyong student registration sa SVoCK ay APPROVED na ng SSLG Adviser.\n` +
@@ -250,16 +392,19 @@ serve(async (req) => {
       const listHtml = items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
       const listText = items.map((item) => `  - ${item}`).join("\n");
       subject = "SVoCK — Student Registration Rejected";
-      htmlContent = `
-        <p>Magandang araw, <strong>${safeName}</strong>,</p>
-        <p>Paumanhin, ang iyong student registration sa SVoCK (CNNHS Student Online Voting & Complaints Kiosk) ay <strong style="color:#b91c1c;">hindi naaprubahan (rejected)</strong> ng SSLG Adviser.</p>
-        <p>Narito ang mga kulang o mali sa iyong sinumiteng registration:</p>
-        <ul>${listHtml}</ul>
-        <p>Ang iyong registration record ay tinanggal na sa roster — maaari kang mag-register muli pagkatapos ayusin ang mga detalye, o makipag-ugnayan sa SSLG Adviser para sa gabay.</p>
-        <p style="font-size:13px; color:#555;">LRN: <strong>${safeLrn}</strong></p>
-        <p>Maraming salamat.</p>
-        <p><strong>CNNHS-SVoCK Electoral Commission</strong></p>
-      `;
+      htmlContent = buildEmailHtml(
+        subject,
+        `
+          ${pillHtml("REJECTED", "#b91c1c")}
+          <p style="${P_STYLE}">Magandang araw, <strong style="color:#27272a;">${safeName}</strong>,</p>
+          <p style="${P_STYLE}">Paumanhin, ang iyong student registration sa CNNHS SVoCK (Student Vote Counting Kiosk) ay <strong style="color:#b91c1c;">hindi naaprubahan (rejected)</strong> ng SSLG Adviser.</p>
+          <p style="margin:0 0 8px; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Narito ang mga kulang o mali sa iyong sinumiteng registration:</p>
+          ${reasonsCardHtml(listHtml)}
+          <p style="${P_STYLE}">Ang iyong registration record ay tinanggal na sa roster — maaari kang mag-register muli pagkatapos ayusin ang mga detalye, o makipag-ugnayan sa SSLG Adviser para sa gabay.</p>
+          ${infoRowHtml(`LRN: <strong style="color:#27272a;">${safeLrn}</strong>`)}
+          <p style="margin:18px 0 0; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Maraming salamat.</p>
+        `,
+      );
       textContent =
         `Magandang araw, ${fullName || "Student"},\n\n` +
         `Paumanhin, ang iyong student registration sa SVoCK ay hindi naaprubahan (rejected) ng SSLG Adviser.\n\n` +

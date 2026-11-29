@@ -10,11 +10,13 @@ import {
   MapPin,
   Sparkles,
   Trophy,
+  UserMinus,
   Users,
 } from "lucide-react";
 import type {
   PastElectionPositionResult,
   PastElectionResults,
+  PastWithdrawnCandidate,
 } from "../lib/supabaseData";
 import { FULL_POSITION_ORDER as POSITION_ORDER } from "../lib/partyScope";
 import { ComplaintRecordSection } from "./ComplaintRecordSection";
@@ -234,6 +236,113 @@ export function PositionCard({
           })}
         </ul>
       )}
+    </section>
+  );
+}
+
+/**
+ * 144 — the election's withdrawn candidates, published beside the tally.
+ * Each entry shows the candidate and their withdrawal reason TITLE only:
+ * the snapshot stores nothing else, so the Description is structurally
+ * absent from every published surface (the Screening Office and the Stage 5
+ * proclamation review are the only places it appears).  Plain text — not a
+ * toggle, unlike the proclamation modal's clickable version.
+ */
+function WithdrawnCandidatesSection({
+  withdrawn,
+  highlightName,
+}: {
+  withdrawn: PastWithdrawnCandidate[];
+  highlightName?: string | null;
+}) {
+  const grouped = useMemo(() => {
+    const byPosition = new Map<string, PastWithdrawnCandidate[]>();
+    for (const w of withdrawn) {
+      const list = byPosition.get(w.position);
+      if (list) list.push(w);
+      else byPosition.set(w.position, [w]);
+    }
+    return [...byPosition.entries()].sort(
+      (a, b) =>
+        (POSITION_INDEX.get(a[0]) ?? POSITION_ORDER.length) -
+        (POSITION_INDEX.get(b[0]) ?? POSITION_ORDER.length),
+    );
+  }, [withdrawn]);
+
+  return (
+    <section
+      aria-labelledby="withdrawn-candidates-heading"
+      className="rounded-3xl border border-gray-200/90 border-b-[4px] border-b-gray-300 bg-gradient-to-b from-white via-stone-50/60 to-stone-100/50 overflow-hidden shadow-[0_12px_32px_-6px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,1)] mb-8"
+    >
+      <div className="px-5 sm:px-6 py-4 flex items-center justify-between gap-2.5 bg-gradient-to-r from-stone-100 to-stone-200/80 border-b border-gray-200">
+        <h2
+          id="withdrawn-candidates-heading"
+          className="text-base sm:text-lg font-extrabold text-gray-800 tracking-tight flex items-center gap-2"
+        >
+          <UserMinus size={18} className="text-gray-500" />
+          Withdrawn Candidacies
+        </h2>
+        <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-gray-200 text-gray-600 border border-gray-300">
+          {withdrawn.length} withdrawn
+        </span>
+      </div>
+      <div className="p-3 sm:p-4 space-y-4">
+        {grouped.map(([position, rows]) => (
+          <div key={position}>
+            <div className="text-xs font-bold uppercase tracking-wider text-gray-500 px-1 mb-2">
+              {position}
+            </div>
+            <ul className="space-y-2">
+              {rows.map((w, index) => {
+                const isMe = highlightName ? candidateNameMatches(w.name, highlightName) : false;
+                return (
+                  <li
+                    key={`${w.name}-${index}`}
+                    className={`px-4 py-3 flex items-center gap-3 rounded-2xl bg-white border border-gray-100 border-b-[2.5px] border-b-gray-200/90 opacity-90 ${
+                      isMe ? "border-[#5C0102] ring-2 ring-[#5C0102]/20" : ""
+                    }`}
+                  >
+                    {w.picture ? (
+                      <img
+                        src={w.picture}
+                        alt={w.name}
+                        className="w-10 h-10 rounded-full object-cover border-2 border-gray-200 flex-shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-stone-100 border-2 border-gray-200 flex items-center justify-center flex-shrink-0">
+                        <Users size={18} className="text-gray-400" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-bold text-gray-700 tracking-tight truncate text-sm">{w.name}</h3>
+                        {isMe && (
+                          <span className="inline-flex items-center rounded-full bg-[#5C0102] text-white px-2.5 py-0.5 text-[11px] font-bold">
+                            You
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-500 truncate font-medium">
+                        {w.partyName || "Independent"}
+                        {w.gradeLevel ? ` · ${w.gradeLevel}` : ""}
+                      </p>
+                      {/* The reason TITLE alone — the published record stores
+                          nothing beyond it. */}
+                      <p className="text-xs text-gray-600 mt-1">
+                        <span className="font-semibold text-gray-500">Reason:</span> {w.reasonTitle}
+                      </p>
+                    </div>
+                    <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
+                      <UserMinus size={11} />
+                      Withdrawn
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }
@@ -464,6 +573,17 @@ export default function ElectionResultsView({
             </AnimatePresence>
           </div>
         </>
+      )}
+
+      {/* 144 — the withdrawers, published beside the tally with their reason
+          TITLE only.  Rendered outside the positions conditional so a
+          position emptied entirely by withdrawals (no approved candidates
+          left) still shows its record. */}
+      {results.withdrawnCandidates.length > 0 && (
+        <WithdrawnCandidatesSection
+          withdrawn={results.withdrawnCandidates}
+          highlightName={highlightName}
+        />
       )}
     </>
   );

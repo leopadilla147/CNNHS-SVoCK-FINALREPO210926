@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Bell, CheckCheck, X, ExternalLink, Clock, CheckCircle, XCircle, UserPlus, FileText, Flag, Megaphone, AlertCircle, Send, Fingerprint } from "lucide-react";
+import { Bell, CheckCheck, X, ExternalLink, Clock, CheckCircle, XCircle, UserPlus, UserMinus, FileText, Flag, Megaphone, AlertCircle, Send, Fingerprint } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useApp, NotificationType, AppNotification } from "../../context/AppContext";
 import { useNavigate } from "react-router";
@@ -8,6 +8,8 @@ const TYPE_ICONS: Record<NotificationType, { icon: React.ReactNode; color: strin
   candidacy_pending: { icon: <Clock size={14} />, color: "#F59E0B" },
   candidacy_approved: { icon: <CheckCircle size={14} />, color: "#10B981" },
   candidacy_rejected: { icon: <XCircle size={14} />, color: "#EF4444" },
+  // 144: a student pulled their own candidacy.
+  candidacy_withdrawn: { icon: <UserMinus size={14} />, color: "#6B7280" },
   official_list_posted: { icon: <Megaphone size={14} />, color: "#5C0102" },
   nomination_received: { icon: <FileText size={14} />, color: "#3B82F6" },
   nomination_status_changed: { icon: <FileText size={14} />, color: "#8B5CF6" },

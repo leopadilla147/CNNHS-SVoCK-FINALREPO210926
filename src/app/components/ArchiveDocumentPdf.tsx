@@ -55,12 +55,15 @@ function PdfStatusPill({ status }: { status: Candidate["status"] }) {
     approved: "bg-green-100 text-green-700",
     rejected: "bg-red-100 text-red-700",
     ongoingSubmission: "bg-blue-100 text-blue-700",
+    // 144: a withdrawn candidacy settles as neutral gray.
+    withdrawn: "bg-gray-200 text-gray-600",
     pending: "bg-amber-100 text-amber-700",
   };
   const labels: Record<Candidate["status"], string> = {
     approved: "Approved",
     rejected: "Rejected",
     ongoingSubmission: "Ongoing Submission",
+    withdrawn: "Withdrawn",
     pending: "Pending",
   };
   return (

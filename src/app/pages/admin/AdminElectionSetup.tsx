@@ -41,7 +41,7 @@ import type { Stage } from "../../lib/electionStage";
 import { complaintsForElection, substantiatedComplaints, complaintDecisionLabel, complaintSanctionLabel } from "../../lib/complaints";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { ProclamationDialog, groupTally } from "../../components/ProclamationDialog";
-import type { ProclamationDecision, CandidateProfile, DisqualifiedCandidateRow } from "../../components/ProclamationDialog";
+import type { ProclamationDecision, CandidateProfile, DisqualifiedCandidateRow, WithdrawnCandidateRow } from "../../components/ProclamationDialog";
 import { FindingsDisclosure } from "../../components/FindingsDisclosure";
 import { ProclamationSummary } from "../../components/ProclamationSummary";
 import type { SubstantiatedGrievance, OtherResolvedComplaint } from "../../components/ProclamationSummary";
@@ -559,6 +559,27 @@ export default function AdminElectionSetup() {
     }
     return rows;
   }, [candidates, substantiatedGrievances]);
+
+  // 144 - the candidates who WITHDREW their own candidacy after the roster
+  // was final (withdrawn_stage <> 'application'): joined with their reason
+  // so the proclamation review can list each one under its position BELOW
+  // the disqualified block - greyed out, un-clickable, with the reason
+  // Title clickable to reveal the Description.  A Stage-1 withdrawal
+  // (withdrawn_stage = 'application') stays invisible here BY DESIGN: the
+  // roster was not final yet, so the withdrawal is clean and the Electoral
+  // Board never sees it.
+  const withdrawnProclamationRows: WithdrawnCandidateRow[] = useMemo(() => {
+    return candidates
+      .filter((c) => c.status === "withdrawn" && c.withdrawnStage !== "application" && !!c.withdrawalReason)
+      .map((c) => ({
+        candidateId: c.id,
+        candidateName: `${c.givenName} ${c.surname}`.trim(),
+        partyName: c.partyAffiliation ?? null,
+        position: c.position,
+        reasonTitle: c.withdrawalReason!,
+        reasonDetails: c.withdrawalDetails ?? null,
+      }));
+  }, [candidates]);
 
   // Stage 5 — the proclaimed winners in the Board's canonical order
   // (FULL_POSITION_ORDER, the same reading order the proclamation dialog
@@ -2993,6 +3014,7 @@ export default function AdminElectionSetup() {
         hasComplaints={hasComplaints}
         substantiatedGrievances={substantiatedGrievances}
         disqualifiedCandidates={disqualifiedProclamationRows}
+        withdrawnCandidates={withdrawnProclamationRows}
         otherResolved={otherResolvedDecisions}
         onCancel={closeProclamation}
         onConfirm={commitProclaim}

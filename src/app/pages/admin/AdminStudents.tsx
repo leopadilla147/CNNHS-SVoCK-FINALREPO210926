@@ -511,6 +511,9 @@ export default function AdminStudents() {
           lastName: parts.lastName || row.fullName,
           birthdate: toIsoBirthdate(row.birthdate),
           gradeLevel: row.gradeLevel,
+          // 145: keep the sheet's SECTION column so freshly imported rows
+          // show it in the enrollment table immediately.
+          section: row.section || undefined,
           gender: row.sex || undefined,
           schoolYear,
           enrollmentStatus: "enrolled" as const,
@@ -1240,6 +1243,7 @@ export default function AdminStudents() {
                 <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">Student</th>
                 <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">LRN</th>
                 <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">Grade</th>
+                <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">Section</th>
                 <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">Gender</th>
                 <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">Birthdate</th>
                 <th className="text-left py-3 px-4 text-xs font-medium text-gray-500">Registered</th>
@@ -1266,6 +1270,7 @@ export default function AdminStudents() {
                   </td>
                   <td className="py-3 px-4 text-gray-600 font-mono text-xs">{entry.lrn}</td>
                   <td className="py-3 px-4 text-gray-500 text-xs">{entry.gradeLevel}</td>
+                  <td className="py-3 px-4 text-gray-500 text-xs">{entry.section || "—"}</td>
                   <td className="py-3 px-4 text-gray-500 text-xs">{entry.gender || "—"}</td>
                   <td className="py-3 px-4 text-gray-500 text-xs">{entry.birthdate}</td>
                   <td className="py-3 px-4 text-gray-300 text-xs">—</td>
@@ -1297,6 +1302,7 @@ export default function AdminStudents() {
                   </td>
                   <td className="py-3 px-4 text-gray-600 font-mono text-xs">{student.lrn}</td>
                   <td className="py-3 px-4 text-gray-500 text-xs">{student.gradeLevel}</td>
+                  <td className="py-3 px-4 text-gray-500 text-xs">{student.section || "—"}</td>
                   <td className="py-3 px-4 text-gray-500 text-xs">{student.gender}</td>
                   <td className="py-3 px-4 text-gray-500 text-xs">{student.birthdate}</td>
                   <td className="py-3 px-4 text-gray-400 text-xs">{student.registeredAt}</td>
@@ -1349,7 +1355,7 @@ export default function AdminStudents() {
                 </tr>
               ))}
               {totalEnrollmentRows === 0 && (
-                <tr><td colSpan={9} className="py-10 text-center text-gray-400 text-sm">No students found.</td></tr>
+                <tr><td colSpan={10} className="py-10 text-center text-gray-400 text-sm">No students found.</td></tr>
               )}
             </tbody>
           </table>
@@ -1440,6 +1446,10 @@ export default function AdminStudents() {
                 <div className="bg-gray-50 rounded-lg p-3">
                   <div className="text-xs text-gray-400 mb-1">Grade Level</div>
                   <div className="text-gray-800 font-medium text-sm">{selected.gradeLevel}</div>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <div className="text-xs text-gray-400 mb-1">Section</div>
+                  <div className="text-gray-800 font-medium text-sm">{selected.section || "—"}</div>
                 </div>
                 <div className="bg-gray-50 rounded-lg p-3">
                   <div className="text-xs text-gray-400 mb-1">Gender</div>

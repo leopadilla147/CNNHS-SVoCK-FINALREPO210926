@@ -99,6 +99,168 @@ function reasonItems(reason: string | null): string[] {
   ];
 }
 
+// =============================================================
+// Branded email shell + shared blocks — the design language of every
+// SVoCK email (duplicated per function like the helpers above so each
+// function stays standalone-deployable): full HTML document, table
+// layout, inline styles — survives Gmail / Outlook / mobile.  600px
+// white card on a soft neutral page, deep-maroon gradient header
+// (#5C0102 -> #8B0103 -> #3D0001, the site's navbar brand) with the
+// CN monogram + wordmark, a certificate-gold rule (#b45309), and the
+// dark site footer (#111827).  The <style> block only adds small-
+// screen progressive enhancement — every critical style is inline.
+// =============================================================
+const EMAIL_FONT = "'Montserrat', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+
+// Base body paragraph (margins overridden inline where needed).
+const P_STYLE = `margin:0 0 14px; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;`;
+
+function buildEmailHtml(title: string, bodyHtml: string): string {
+  const year = new Date().getFullYear();
+  return `<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title}</title>
+<style>
+  @media only screen and (max-width: 620px) {
+    .svock-card { width: 100% !important; }
+    .svock-gutter { padding: 18px 8px !important; }
+    .svock-hdr { padding: 24px 22px !important; }
+    .svock-pad { padding: 28px 22px 24px !important; }
+    .svock-code { font-size: 24px !important; letter-spacing: 5px !important; }
+  }
+</style>
+</head>
+<body style="margin:0; padding:0; background-color:#f2f0f1;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f2f0f1;">
+    <tr>
+      <td align="center" class="svock-gutter" style="padding:32px 12px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="svock-card" width="600" style="width:600px; max-width:600px; background-color:#ffffff; border:1px solid #e6e0e1; border-radius:12px;">
+          <tr>
+            <td class="svock-hdr" style="background-color:#5C0102; background-image:linear-gradient(135deg, #7A0203 0%, #5C0102 55%, #3D0001 100%); border-radius:12px 12px 0 0; padding:26px 36px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="width:56px; height:56px; border:3px solid #d97706; border-radius:50%; text-align:center; vertical-align:middle; padding:0;">
+                    <img src="https://cnnhs-svock.netlify.app/cnnhs-logo.png" width="56" height="56" alt="CNNHS Seal" style="display:block; width:56px; height:56px; border-radius:50%; color:#f0dedd; font-family:${EMAIL_FONT}; font-size:11px; letter-spacing:0.5px;">
+                  </td>
+                  <td style="padding-left:16px; font-family:${EMAIL_FONT};">
+                    <div style="font-size:19px; font-weight:bold; letter-spacing:0.5px; color:#ffffff; line-height:1.3;">CNNHS SVoCK</div>
+                    <div style="font-size:12px; color:#f0dedd; letter-spacing:0.4px; line-height:1.5;">Camarines Norte National High School</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="height:4px; background-color:#b45309; background-image:linear-gradient(90deg, #d97706 0%, #b45309 100%); font-size:0; line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td class="svock-pad" style="padding:34px 40px 32px; background-color:#ffffff; font-family:${EMAIL_FONT};">
+${bodyHtml}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#111827; border-radius:0 0 12px 12px; padding:24px 36px; text-align:center; font-family:${EMAIL_FONT};">
+              <div style="font-size:13px; font-weight:bold; letter-spacing:0.6px; color:#ffffff;">CNNHS-SVoCK Electoral Commission</div>
+              <div style="font-size:11px; color:#9ca3af; margin-top:4px;">Camarines Norte National High School</div>
+              <div style="width:44px; height:2px; background-color:#b45309; margin:14px auto; font-size:0; line-height:0;">&nbsp;</div>
+              <div style="font-size:11px; color:#6b7280; line-height:1.8;">
+                Student Vote Counting Kiosk<br>
+                <a href="https://cnnhs-svock.netlify.app" style="color:#9ca3af; text-decoration:none;">cnnhs-svock.netlify.app</a>
+                &nbsp;&bull;&nbsp;
+                <a href="mailto:cnnhsonline@gmail.com" style="color:#9ca3af; text-decoration:none;">cnnhsonline@gmail.com</a><br>
+                &copy; ${year} Camarines Norte National High School &mdash; Election Management System
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+// Verdict pill stamped at the top of review emails.
+function pillHtml(text: string, bg: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;">
+      <tr>
+        <td style="background-color:${bg}; border-radius:999px; padding:7px 20px; font-family:${EMAIL_FONT}; font-size:11px; font-weight:bold; letter-spacing:2.5px; color:#ffffff;">${text}</td>
+      </tr>
+    </table>`;
+}
+
+// Bulletproof brand-maroon CTA button (padding on the td so Outlook
+// sizes it correctly) with the plain fallback link underneath.
+function ctaHtml(url: string, label: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 8px;">
+      <tr>
+        <td style="background-color:#5C0102; background-image:linear-gradient(135deg, #7A0203 0%, #5C0102 55%, #450001 100%); border-radius:8px; text-align:center; padding:14px 34px;">
+          <a href="${url}" target="_blank" style="font-family:${EMAIL_FONT}; font-size:14px; font-weight:bold; letter-spacing:0.3px; color:#ffffff; text-decoration:none;">${label}</a>
+        </td>
+      </tr>
+    </table>
+    <p style="margin:0 0 6px; font-family:${EMAIL_FONT}; font-size:12.5px; color:#6b7280; text-align:center;">O pindutin ang link: <a href="${url}" target="_blank" style="color:#5C0102; font-weight:bold; text-decoration:none;">${url}</a></p>`;
+}
+
+// Light labelled info strip (LRN, extra remarks, ...).
+function infoRowHtml(html: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:18px 0;">
+      <tr>
+        <td style="background-color:#f7f6f8; border:1px solid #e5e2e6; border-radius:8px; padding:12px 16px; font-family:${EMAIL_FONT}; font-size:13.5px; line-height:1.6; color:#4b5563;">${html}</td>
+      </tr>
+    </table>`;
+}
+
+// Rejection reasons card — pale red panel with a strong red edge.
+function reasonsCardHtml(listHtml: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:14px 0 18px;">
+      <tr>
+        <td style="background-color:#fef2f2; border-left:4px solid #b91c1c; border-radius:0 8px 8px 0; padding:16px 20px;">
+          <ul style="margin:0; padding-left:18px; font-family:${EMAIL_FONT}; font-size:14px; line-height:1.7; color:#7f1d1d;">${listHtml}</ul>
+        </td>
+      </tr>
+    </table>`;
+}
+
+// Context card — label/value rows summarising the application
+// (position / party / school year).
+function contextStripHtml(rows: Array<[string, string]>): string {
+  const rowHtml = rows
+    .map(
+      ([label, value]) => `
+              <tr>
+                <td style="padding:9px 14px; font-family:${EMAIL_FONT}; font-size:10px; font-weight:bold; letter-spacing:2px; color:#8a8f98; width:132px; vertical-align:top; white-space:nowrap;">${label}</td>
+                <td style="padding:9px 14px; font-family:${EMAIL_FONT}; font-size:13.5px; font-weight:bold; color:#27272a; vertical-align:top;">${value}</td>
+              </tr>`,
+    )
+    .join("");
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:4px 0 18px;">
+      <tr>
+        <td style="background-color:#faf9fa; border:1px solid #e9e5ea; border-radius:8px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${rowHtml}</table>
+        </td>
+      </tr>
+    </table>`;
+}
+
+// Strong red callout for tier-high (disqualifying) rejections.
+function calloutHtml(html: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:16px 0;">
+      <tr>
+        <td style="background-color:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px 18px; font-family:${EMAIL_FONT}; font-size:14px; line-height:1.65; color:#7f1d1d;">${html}</td>
+      </tr>
+    </table>`;
+}
+
 interface CandidateRow {
   id: string;
   status: string;
@@ -248,19 +410,24 @@ serve(async (req) => {
 
     if (row.status === "approved") {
       subject = "SVoCK — Candidacy Application Approved";
-      htmlContent = `
-        <p>Magandang araw, <strong>${safeName}</strong>,</p>
-        <p>Maligayang pagbati! Ang iyong candidacy application para sa posisyong <strong>${safePosition}</strong> (${safeParty}) para sa school year <strong>${safeYear}</strong> ay <strong style="color:#15803d;">APPROVED</strong> na ng Electoral Commission.</p>
-        <p>Opisyal ka nang kandidato sa darating na halalan. Abangan ang mga susunod na anunsyo tungkol sa campaign period at mga patakaran ng halalan sa iyong SVoCK account.</p>
-        <p style="margin:24px 0;">
-          <a href="${STUDENT_DASHBOARD_URL}" style="display:inline-block; background-color:#15803d; color:#ffffff; padding:12px 28px; border-radius:6px; text-decoration:none; font-weight:bold;">Buksan ang SVoCK Dashboard</a>
-        </p>
-        <p style="font-size:13px; color:#555;">O pindutin ang link: <a href="${STUDENT_DASHBOARD_URL}" style="color:#15803d;">${STUDENT_DASHBOARD_URL}</a></p>
-        <p style="font-size:13px; color:#555;">LRN: <strong>${safeLrn}</strong></p>
-        <p>Kung may katanungan ka, makipag-ugnayan sa Electoral Commission.</p>
-        <p>Maraming salamat at nawa'y maging makabuluhan ang iyong paglilingkod.</p>
-        <p><strong>CNNHS-SVoCK Electoral Commission</strong></p>
-      `;
+      htmlContent = buildEmailHtml(
+        subject,
+        `
+          ${pillHtml("APPROVED", "#15803d")}
+          <p style="${P_STYLE}">Magandang araw, <strong style="color:#27272a;">${safeName}</strong>,</p>
+          <p style="${P_STYLE}">Maligayang pagbati! Ang iyong candidacy application para sa posisyong <strong style="color:#27272a;">${safePosition}</strong> (${safeParty}) para sa school year <strong style="color:#27272a;">${safeYear}</strong> ay <strong style="color:#15803d;">APPROVED</strong> na ng Electoral Commission.</p>
+          ${contextStripHtml([
+            ["POSISYON", safePosition],
+            ["PARTIDO", safeParty],
+            ["SCHOOL YEAR", safeYear],
+          ])}
+          <p style="${P_STYLE}">Opisyal ka nang kandidato sa darating na halalan. Abangan ang mga susunod na anunsyo tungkol sa campaign period at mga patakaran ng halalan sa iyong SVoCK account.</p>
+          ${ctaHtml(STUDENT_DASHBOARD_URL, "Buksan ang SVoCK Dashboard")}
+          ${infoRowHtml(`LRN: <strong style="color:#27272a;">${safeLrn}</strong>`)}
+          <p style="${P_STYLE}">Kung may katanungan ka, makipag-ugnayan sa Electoral Commission.</p>
+          <p style="margin:18px 0 0; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Maraming salamat at nawa'y maging makabuluhan ang iyong paglilingkod.</p>
+        `,
+      );
       textContent =
         `Magandang araw, ${fullName || "Student"},\n\n` +
         `Maligayang pagbati! Ang iyong candidacy application para sa posisyong ${row.position} (${partyName}) para sa school year ${schoolYear} ay APPROVED na ng Electoral Commission.\n` +
@@ -269,6 +436,9 @@ serve(async (req) => {
         `LRN: ${lrn}\n\n` +
         `CNNHS-SVoCK Electoral Commission`;
     } else {
+      // Subject is set on BOTH branches — rejected notices previously
+      // went out with no subject line at all.
+      subject = "SVoCK — Candidacy Application Rejected";
       const items = reasonItems(row.rejection_reason);
       const listHtml = items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
       const listText = items.map((item) => `  - ${item}`).join("\n");
@@ -277,28 +447,36 @@ serve(async (req) => {
       // Tier-specific next steps: low = fixable (revise & resubmit within
       // the period), high = disqualifying for this election period.
       const nextStepHtml = row.rejection_tier === "high"
-        ? `<p>Ang rejection na ito ay <strong style="color:#b91c1c;">disqualifying</strong> — hindi na muling maisusumite ang iyong candidacy application para sa school year na <strong>${safeYear}</strong>.</p>`
-        : `<p>Maaari mong ayusin ang mga nabanggit at <strong>muling magsumite</strong> ng candidacy application sa loob ng kasalukuyang election period.</p>
-        <p style="margin:24px 0;">
-          <a href="${STUDENT_APPLY_URL}" style="display:inline-block; background-color:#15803d; color:#ffffff; padding:12px 28px; border-radius:6px; text-decoration:none; font-weight:bold;">Muling Mag-apply sa SVoCK</a>
-        </p>
-        <p style="font-size:13px; color:#555;">O pindutin ang link: <a href="${STUDENT_APPLY_URL}" style="color:#15803d;">${STUDENT_APPLY_URL}</a></p>`;
+        ? calloutHtml(
+          `Ang rejection na ito ay <strong style="color:#b91c1c;">disqualifying</strong> — hindi na muling maisusumite ang iyong candidacy application para sa school year na <strong style="color:#27272a;">${safeYear}</strong>.`,
+        )
+        : `<p style="${P_STYLE}">Maaari mong ayusin ang mga nabanggit at <strong style="color:#27272a;">muling magsumite</strong> ng candidacy application sa loob ng kasalukuyang election period.</p>
+        ${ctaHtml(STUDENT_APPLY_URL, "Muling Mag-apply sa SVoCK")}`;
       const nextStepText = row.rejection_tier === "high"
         ? `Ang rejection na ito ay DISQUALIFYING — hindi na muling maisusumite ang iyong candidacy application para sa school year na ${schoolYear}.`
         : `Maaari mong ayusin ang mga nabanggit at muling magsumite ng candidacy application sa loob ng kasalukuyang election period.\nApply dito: ${STUDENT_APPLY_URL}`;
 
-      htmlContent = `
-        <p>Magandang araw, <strong>${safeName}</strong>,</p>
-        <p>Paumanhin, ang iyong candidacy application para sa posisyong <strong>${safePosition}</strong> (${safeParty}) para sa school year <strong>${safeYear}</strong> ay <strong style="color:#b91c1c;">hindi naaprubahan (rejected)</strong> ng Electoral Commission.</p>
-        <p>Narito ang mga dahilan ng desisyon:</p>
-        <ul>${listHtml}</ul>
-        ${details ? `<p><strong>Karagdagang paliwanag mula sa Commission:</strong></p><p>${escapeHtml(details)}</p>` : ""}
-        ${nextStepHtml}
-        <p style="font-size:13px; color:#555;">LRN: <strong>${safeLrn}</strong></p>
-        <p>Kung may katanungan ka tungkol sa desisyon, makipag-ugnayan sa Electoral Commission.</p>
-        <p>Maraming salamat.</p>
-        <p><strong>CNNHS-SVoCK Electoral Commission</strong></p>
-      `;
+      htmlContent = buildEmailHtml(
+        subject,
+        `
+          ${pillHtml("REJECTED", "#b91c1c")}
+          <p style="${P_STYLE}">Magandang araw, <strong style="color:#27272a;">${safeName}</strong>,</p>
+          <p style="${P_STYLE}">Paumanhin, ang iyong candidacy application para sa posisyong <strong style="color:#27272a;">${safePosition}</strong> (${safeParty}) para sa school year <strong style="color:#27272a;">${safeYear}</strong> ay <strong style="color:#b91c1c;">hindi naaprubahan (rejected)</strong> ng Electoral Commission.</p>
+          ${contextStripHtml([
+            ["POSISYON", safePosition],
+            ["PARTIDO", safeParty],
+            ["SCHOOL YEAR", safeYear],
+          ])}
+          <p style="margin:0 0 8px; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Narito ang mga dahilan ng desisyon:</p>
+          ${reasonsCardHtml(listHtml)}
+          ${details ? `<p style="margin:16px 0 8px; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;"><strong style="color:#27272a;">Karagdagang paliwanag mula sa Commission:</strong></p>
+          ${infoRowHtml(escapeHtml(details))}` : ""}
+          ${nextStepHtml}
+          ${infoRowHtml(`LRN: <strong style="color:#27272a;">${safeLrn}</strong>`)}
+          <p style="${P_STYLE}">Kung may katanungan ka tungkol sa desisyon, makipag-ugnayan sa Electoral Commission.</p>
+          <p style="margin:18px 0 0; font-family:${EMAIL_FONT}; font-size:15px; line-height:1.65; color:#3f3f46;">Maraming salamat.</p>
+        `,
+      );
       textContent =
         `Magandang araw, ${fullName || "Student"},\n\n` +
         `Paumanhin, ang iyong candidacy application para sa posisyong ${row.position} (${partyName}) para sa school year ${schoolYear} ay hindi naaprubahan (rejected) ng Electoral Commission.\n\n` +

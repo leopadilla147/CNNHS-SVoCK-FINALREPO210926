@@ -79,9 +79,9 @@ function escapeHtml(value: string): string {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Deployed student pages — linked from the verdict emails.
-const STUDENT_DASHBOARD_URL = "https://cnnhs-svock.netlify.app/student/dashboard";
-const STUDENT_APPLY_URL = "https://cnnhs-svock.netlify.app/student/apply";
+// Deployed site — the verdict emails link to the homepage only.
+const STUDENT_DASHBOARD_URL = "https://cnnhs-svock.netlify.app/";
+const STUDENT_APPLY_URL = "https://cnnhs-svock.netlify.app/";
 
 // The review dialog joins the selected reasons with "; " (112), so both
 // newlines and semicolons separate items in the stored reason.  Email

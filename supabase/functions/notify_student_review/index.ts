@@ -76,8 +76,8 @@ function escapeHtml(value: string): string {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Deployed student login page — linked from the approval email.
-const LOGIN_URL = "https://cnnhs-svock.netlify.app/login";
+// Deployed site — the approval email links to the homepage only.
+const LOGIN_URL = "https://cnnhs-svock.netlify.app/";
 
 // The stored reason is one item per line (the review dialog joins the
 // Adviser's selected issues and notes with newlines).  Email renders each
